@@ -384,4 +384,55 @@ describe("rankResults intelligent routing", () => {
       assert.equal(res[1].command.id, "zoom-150");
     }
   });
+
+  it("uses frecency to break ties between matching open tabs", () => {
+    const tabs: OpenTab[] = [
+      {
+        windowId: 1,
+        windowIndex: 1,
+        tabIndex: 1,
+        title: "GitHub - Old Repo",
+        url: "https://github.com/org/old",
+        isActive: false,
+        isFrontWindow: true,
+      },
+      {
+        windowId: 1,
+        windowIndex: 1,
+        tabIndex: 2,
+        title: "GitHub - Active Repo",
+        url: "https://github.com/org/active",
+        isActive: false,
+        isFrontWindow: true,
+      },
+    ];
+    const history: HistoryEntry[] = [
+      {
+        title: "GitHub - Old Repo",
+        url: "https://github.com/org/old",
+        visitCount: 1,
+        typedCount: 0,
+        lastVisitMs: NOW - 30 * 86400_000,
+      },
+      {
+        title: "GitHub - Active Repo",
+        url: "https://github.com/org/active",
+        visitCount: 50,
+        typedCount: 5,
+        lastVisitMs: NOW - 60_000,
+      },
+    ];
+    const res = rankResults({
+      query: "github",
+      tabs,
+      bookmarks: [],
+      history,
+      siteSearches: [],
+      nowMs: NOW,
+    });
+    assert.equal(res[0]?.kind, "tab");
+    if (res[0]?.kind === "tab") {
+      assert.equal(res[0].tab.url, "https://github.com/org/active");
+    }
+  });
 });

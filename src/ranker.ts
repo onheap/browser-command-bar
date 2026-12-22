@@ -381,6 +381,17 @@ export function rankResults(input: RankInput): RankedResult[] {
     }
   }
 
+  // Parse history URLs once for tab/bookmark frecency enrichment and history matching
+  const parsedHistory: Array<{ entry: HistoryEntry; parts: UrlParts }> = [];
+  const historyByUrl = new Map<string, HistoryEntry>();
+  for (const entry of input.history) {
+    const parts = parseUrlParts(entry.url);
+    parsedHistory.push({ entry, parts });
+    if (!historyByUrl.has(parts.normalized)) {
+      historyByUrl.set(parts.normalized, entry);
+    }
+  }
+
   // 3. Open Tabs (highest priority among URL sources — Arc's anti-duplication rule)
   for (const tab of input.tabs) {
     const parts = parseUrlParts(tab.url);
@@ -392,9 +403,13 @@ export function rankResults(input: RankInput): RankedResult[] {
     if (match >= 36) {
       seenUrls.add(parts.normalized);
       const frontBonus = tab.isFrontWindow ? 6 : 0;
+      const hist = historyByUrl.get(parts.normalized);
+      const frecency = hist
+        ? computeFrecency(hist.visitCount, hist.typedCount, hist.lastVisitMs, nowMs) * 0.25
+        : 0;
       results.push({
         kind: "tab",
-        score: match * 1.3 + frontBonus,
+        score: match * 1.3 + frontBonus + frecency,
         tab,
         isBookmarked: bookmarkedUrls.has(parts.normalized),
       });
@@ -411,17 +426,6 @@ export function rankResults(input: RankInput): RankedResult[] {
       url: directUrl,
       displayUrl: directUrl.replace(/^https?:\/\//i, ""),
     });
-  }
-
-  // Parse history URLs once for both bookmark frecency enrichment and history matching
-  const parsedHistory: Array<{ entry: HistoryEntry; parts: UrlParts }> = [];
-  const historyByUrl = new Map<string, HistoryEntry>();
-  for (const entry of input.history) {
-    const parts = parseUrlParts(entry.url);
-    parsedHistory.push({ entry, parts });
-    if (!historyByUrl.has(parts.normalized)) {
-      historyByUrl.set(parts.normalized, entry);
-    }
   }
 
   // 5. Bookmarks (deduplicated against open tabs)
