@@ -42,9 +42,24 @@ export function webkitTimestampToUnixMs(webkitMicros: number): number {
   return Math.floor(webkitMicros / 1000 - WEBKIT_EPOCH_OFFSET_SEC * 1000);
 }
 
+function atomicCopyFile(src: string, dest: string): void {
+  const tmp = `${dest}.${process.pid}.tmp`;
+  try {
+    fs.copyFileSync(src, tmp);
+    fs.renameSync(tmp, dest);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+}
+
 /**
  * Safely copies a Chrome SQLite database (plus any -wal/-shm sidecars) into
- * the workflow cache directory only when the source file's mtime has changed.
+ * the workflow cache directory atomically, only when the source file's mtime has changed.
  */
 export function ensureCachedSqliteCopy(
   srcPath: string,
@@ -80,12 +95,12 @@ export function ensureCachedSqliteCopy(
   }
 
   try {
-    fs.copyFileSync(srcPath, destPath);
+    atomicCopyFile(srcPath, destPath);
     for (const suffix of ["-wal", "-shm"]) {
       const sideSrc = `${srcPath}${suffix}`;
       const sideDest = `${destPath}${suffix}`;
       if (fs.existsSync(sideSrc)) {
-        fs.copyFileSync(sideSrc, sideDest);
+        atomicCopyFile(sideSrc, sideDest);
       } else if (fs.existsSync(sideDest)) {
         fs.unlinkSync(sideDest);
       }

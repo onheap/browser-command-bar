@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { BROWSERS } from "../config/browsers.ts";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST_DIR = path.join(ROOT_DIR, "dist");
@@ -21,11 +22,28 @@ function copyDir(src: string, dest: string): void {
   }
 }
 
+/**
+ * Syncs `relatedApps` (from config/browsers.ts) and workflow `version`
+ * (from package.json) into the staged info.plist so config never drifts.
+ */
+function renderSyncedPlist(rawPlist: string, version: string): string {
+  const bundleXml = BROWSERS.map((b) => `\t\t\t\t\t<string>${b.bundleId}</string>`).join("\n");
+  let synced = rawPlist.replace(
+    /(<key>relatedApps<\/key>\s*<array>)[\s\S]*?(<\/array>)/,
+    `$1\n${bundleXml}\n\t\t\t\t$2`,
+  );
+  synced = synced.replace(
+    /(<key>variablesdontexport<\/key>\s*<array\/>\s*<key>version<\/key>\s*<string>)[^<]+(<\/string>)/,
+    `$1${version}$2`,
+  );
+  return synced;
+}
+
 function main(): void {
   const plistPath = path.join(ROOT_DIR, "workflow", "info.plist");
-
-  // Validate plist syntax using macOS plutil
-  execFileSync("/usr/bin/plutil", ["-lint", plistPath], { stdio: "inherit" });
+  const pkg = JSON.parse(
+    fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8"),
+  ) as { version: string };
 
   fs.mkdirSync(DIST_DIR, { recursive: true });
   if (fs.existsSync(OUT_FILE)) {
@@ -34,7 +52,13 @@ function main(): void {
 
   const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), "ccb-stage-"));
   try {
-    fs.copyFileSync(plistPath, path.join(stageDir, "info.plist"));
+    const stagedPlist = path.join(stageDir, "info.plist");
+    const syncedXml = renderSyncedPlist(fs.readFileSync(plistPath, "utf8"), pkg.version);
+    fs.writeFileSync(stagedPlist, syncedXml, "utf8");
+
+    // Validate generated plist syntax using macOS plutil
+    execFileSync("/usr/bin/plutil", ["-lint", stagedPlist], { stdio: "inherit" });
+
     fs.copyFileSync(path.join(ROOT_DIR, "package.json"), path.join(stageDir, "package.json"));
 
     const workflowIcon = path.join(ROOT_DIR, "assets", "icons", "workflow-icon.png");
@@ -52,7 +76,7 @@ function main(): void {
     });
 
     const stat = fs.statSync(OUT_FILE);
-    console.log(`Built ${OUT_FILE} (${Math.round(stat.size / 1024)} KB)`);
+    console.log(`Built ${OUT_FILE} v${pkg.version} (${Math.round(stat.size / 1024)} KB)`);
   } finally {
     fs.rmSync(stageDir, { recursive: true, force: true });
   }

@@ -52,7 +52,7 @@ npm run install:alfred
 
 ## Extending
 
-- **Add another Chromium browser**: Add an entry to [config/browsers.ts](config/browsers.ts), add its bundle ID to `relatedApps` in [workflow/info.plist](workflow/info.plist), and run `npm run build`.
+- **Add another Chromium browser**: Add an entry to [config/browsers.ts](config/browsers.ts) and run `npm run build` (Alfred's `relatedApps` list is synced automatically at build time).
 - **Add or customize commands**: Edit [config/commands.ts](config/commands.ts) and run `npm run build`.
 
 ## Development & Tests

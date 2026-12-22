@@ -28,14 +28,14 @@ function main(): void {
 
     const settings = loadWorkflowSettings();
     const cacheDir = getCacheDir();
+    const hasQuery = query.trim().length > 0;
     const bookmarks = readBookmarks(state.profileDir);
-    const history = readHistory(
-      state.profileDir,
-      cacheDir,
-      state.browser.id,
-      settings.historyLimit,
-    );
-    const siteSearches = readSiteSearchEngines(state.profileDir, cacheDir, state.browser.id);
+    const history = hasQuery
+      ? readHistory(state.profileDir, cacheDir, state.browser.id, settings.historyLimit)
+      : [];
+    const siteSearches = hasQuery
+      ? readSiteSearchEngines(state.profileDir, cacheDir, state.browser.id)
+      : [];
     const activeCommands = settings.enableMenuCommands
       ? COMMANDS
       : COMMANDS.filter((c) => c.kind !== "menu");

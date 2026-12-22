@@ -44,13 +44,15 @@ export interface AlfredResponse {
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ICONS_DIR = path.join(ROOT_DIR, "assets", "icons");
+const ICON_CACHE = new Map<string, { path: string }>();
 
 function assetIcon(name: string): { path: string } {
+  const cached = ICON_CACHE.get(name);
+  if (cached) return cached;
   const pngPath = path.join(ICONS_DIR, `${name}.png`);
-  if (fs.existsSync(pngPath)) return { path: pngPath };
-  const svgPath = path.join(ICONS_DIR, `${name}.svg`);
-  if (fs.existsSync(svgPath)) return { path: svgPath };
-  return { path: path.join(ICONS_DIR, "globe.png") };
+  const resolved = { path: fs.existsSync(pngPath) ? pngPath : path.join(ICONS_DIR, "globe.png") };
+  ICON_CACHE.set(name, resolved);
+  return resolved;
 }
 
 function webIcon(

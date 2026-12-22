@@ -227,12 +227,24 @@ export function copyToClipboard(text: string): void {
   execFileSync("/usr/bin/pbcopy", [], { input: text, encoding: "utf8" });
 }
 
+const JXA_FIND_PROC_HELPER = `
+function findProcess(se, bundleId, appName) {
+  try {
+    const matched = se.applicationProcesses.whose({ bundleIdentifier: bundleId })();
+    if (matched.length > 0) return matched[0];
+  } catch (e) {}
+  return se.applicationProcesses.byName(appName);
+}
+`;
+
 export function switchToTab(browser: ChromiumBrowser, windowId: number, tabIndex: number): void {
   const script = `
+${JXA_FIND_PROC_HELPER}
 function run(argv) {
   const appName = argv[0];
-  const targetWinId = Number(argv[1]);
-  const targetTabIdx = Number(argv[2]);
+  const bundleId = argv[1];
+  const targetWinId = Number(argv[2]);
+  const targetTabIdx = Number(argv[3]);
   const app = Application(appName);
   const wins = app.windows();
   let targetTitle = "";
@@ -253,7 +265,7 @@ function run(argv) {
   if (targetTitle) {
     try {
       const se = Application("System Events");
-      const proc = se.applicationProcesses.byName(appName);
+      const proc = findProcess(se, bundleId, appName);
       const axWins = proc.windows();
       for (let i = 0; i < axWins.length; i++) {
         const name = String(axWins[i].name() || "");
@@ -266,7 +278,7 @@ function run(argv) {
   }
 }
 `;
-  runJxa(script, [browser.appName, String(windowId), String(tabIndex)]);
+  runJxa(script, [browser.appName, browser.bundleId, String(windowId), String(tabIndex)]);
 }
 
 export function closeTabById(browser: ChromiumBrowser, windowId: number, tabIndex: number): void {
@@ -486,14 +498,16 @@ function run(argv) {
 
 function executeZoomSteps(browser: ChromiumBrowser, steps: number): void {
   const script = `
+${JXA_FIND_PROC_HELPER}
 function run(argv) {
   const appName = argv[0];
-  const steps = Number(argv[1]);
+  const bundleId = argv[1];
+  const steps = Number(argv[2]);
   const app = Application(appName);
   app.activate();
 
   const se = Application("System Events");
-  const proc = se.applicationProcesses.byName(appName);
+  const proc = findProcess(se, bundleId, appName);
   const viewMenu = proc.menuBars[0].menuBarItems.byName("View").menus[0];
 
   try {
@@ -518,7 +532,7 @@ function run(argv) {
   return "ok";
 }
 `;
-  runJxa(script, [browser.appName, String(steps)]);
+  runJxa(script, [browser.appName, browser.bundleId, String(steps)]);
 }
 
 function executeMenuAction(
@@ -526,14 +540,16 @@ function executeMenuAction(
   menuPaths: readonly (readonly string[])[],
 ): void {
   const script = `
+${JXA_FIND_PROC_HELPER}
 function run(argv) {
   const appName = argv[0];
-  const candidatePaths = JSON.parse(argv[1]);
+  const bundleId = argv[1];
+  const candidatePaths = JSON.parse(argv[2]);
   const app = Application(appName);
   app.activate();
 
   const se = Application("System Events");
-  const proc = se.applicationProcesses.byName(appName);
+  const proc = findProcess(se, bundleId, appName);
   const menuBar = proc.menuBars[0];
 
   for (let p = 0; p < candidatePaths.length; p++) {
@@ -556,7 +572,7 @@ function run(argv) {
   return "not-found";
 }
 `;
-  runJxa(script, [browser.appName, JSON.stringify(menuPaths)]);
+  runJxa(script, [browser.appName, browser.bundleId, JSON.stringify(menuPaths)]);
 }
 
 export function resolveBrowserFromIdOrBundle(idOrBundle: string): ChromiumBrowser | undefined {
