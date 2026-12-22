@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { isAllowedBrowserUrl } from "../src/browser.ts";
 import {
   buildSiteSearchUrl,
   flattenBookmarksJson,
@@ -58,15 +59,41 @@ describe("Chrome data helpers", () => {
     assert.equal(url, "https://github.com/search?q=chrome%20command%20bar");
   });
 
-  it("persists recent commands in deduplicated MRU order", () => {
+  it("persists recent commands in deduplicated MRU order with 0600 permissions", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ccb-recent-test-"));
     try {
       recordRecentCommandId(tmp, "zoom-150");
       recordRecentCommandId(tmp, "duplicate-window");
       recordRecentCommandId(tmp, "zoom-150");
       assert.deepEqual(readRecentCommandIds(tmp), ["zoom-150", "duplicate-window"]);
+      const mode = fs.statSync(path.join(tmp, "recent-commands.json")).mode & 0o777;
+      assert.equal(mode, 0o600);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it("blocks dangerous URL schemes in bookmarks and openUrlInBrowser allowlist", () => {
+    const entries = flattenBookmarksJson({
+      roots: {
+        bookmark_bar: {
+          type: "folder",
+          name: "Bar",
+          children: [
+            { type: "url", name: "Safe", url: "https://example.com" },
+            { type: "url", name: "Bookmarklet", url: "javascript:alert(1)" },
+            { type: "url", name: "Data URI", url: "data:text/html,hi" },
+            { type: "url", name: "Local File", url: "file:///etc/passwd" },
+          ],
+        },
+      },
+    });
+    assert.deepEqual(entries, [{ title: "Safe", url: "https://example.com", folder: "Bar" }]);
+
+    assert.equal(isAllowedBrowserUrl("https://github.com"), true);
+    assert.equal(isAllowedBrowserUrl("chrome://settings"), true);
+    assert.equal(isAllowedBrowserUrl("javascript:alert(1)"), false);
+    assert.equal(isAllowedBrowserUrl("data:text/html,hi"), false);
+    assert.equal(isAllowedBrowserUrl("file:///etc/passwd"), false);
   });
 });

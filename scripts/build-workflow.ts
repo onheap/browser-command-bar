@@ -22,19 +22,30 @@ function copyDir(src: string, dest: string): void {
   }
 }
 
+function escapeXml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
 /**
  * Syncs `relatedApps` (from config/browsers.ts) and workflow `version`
  * (from package.json) into the staged info.plist so config never drifts.
  */
 function renderSyncedPlist(rawPlist: string, version: string): string {
-  const bundleXml = BROWSERS.map((b) => `\t\t\t\t\t<string>${b.bundleId}</string>`).join("\n");
+  const bundleXml = BROWSERS.map(
+    (b) => `\t\t\t\t\t<string>${escapeXml(b.bundleId)}</string>`,
+  ).join("\n");
   let synced = rawPlist.replace(
     /(<key>relatedApps<\/key>\s*<array>)[\s\S]*?(<\/array>)/g,
     `$1\n${bundleXml}\n\t\t\t\t$2`,
   );
   synced = synced.replace(
     /(<key>variablesdontexport<\/key>\s*<array\/>\s*<key>version<\/key>\s*<string>)[^<]+(<\/string>)/,
-    `$1${version}$2`,
+    `$1${escapeXml(version)}$2`,
   );
   return synced;
 }

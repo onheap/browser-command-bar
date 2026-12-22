@@ -29,9 +29,27 @@ export interface FocusedBrowserState {
   tabs: OpenTab[];
 }
 
+const ALLOWED_URL_PROTOCOLS = new Set(["http:", "https:", "chrome:", "brave:", "about:"]);
+
+export function isAllowedBrowserUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return ALLOWED_URL_PROTOCOLS.has(parsed.protocol.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function getCacheDir(): string {
-  const dir = process.env.alfred_workflow_cache || path.join(os.tmpdir(), "chrome-command-bar-cache");
-  fs.mkdirSync(dir, { recursive: true });
+  const uid = os.userInfo().uid;
+  const dir =
+    process.env.alfred_workflow_cache || path.join(os.tmpdir(), `chrome-command-bar-cache-${uid}`);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(dir, 0o700);
+  } catch {
+    // non-fatal
+  }
   return dir;
 }
 
@@ -55,7 +73,7 @@ function getLastBrowserId(): string | undefined {
 function saveLastBrowserId(browserId: string): void {
   try {
     const file = path.join(getCacheDir(), "last-browser.txt");
-    fs.writeFileSync(file, browserId, "utf8");
+    fs.writeFileSync(file, browserId, { encoding: "utf8", mode: 0o600 });
   } catch {
     // non-fatal
   }
@@ -63,14 +81,24 @@ function saveLastBrowserId(browserId: string): void {
 
 /**
  * Reads Chrome's Local State JSON to find the last used profile directory
- * (e.g. "Default" or "Profile 1").
+ * (e.g. "Default" or "Profile 1"), rejecting path-traversal values.
  */
 export function getActiveProfileDirName(browser: ChromiumBrowser): string {
   try {
     const localStatePath = path.join(getBrowserDataDir(browser), "Local State");
     const raw = fs.readFileSync(localStatePath, "utf8");
     const parsed = JSON.parse(raw) as { profile?: { last_used?: string } };
-    return parsed.profile?.last_used || "Default";
+    const candidate = (parsed.profile?.last_used || "").trim();
+    if (
+      !candidate ||
+      candidate === "." ||
+      candidate === ".." ||
+      candidate.includes("\0") ||
+      path.basename(candidate) !== candidate
+    ) {
+      return "Default";
+    }
+    return candidate;
   } catch {
     return "Default";
   }
@@ -322,18 +350,25 @@ function run(argv) {
   }
   app.activate();
 
-  // Raise exact window across multi-window Chrome instances if Accessibility is enabled
+  // Raise exact window across multi-window Chrome instances if Accessibility is enabled.
+  // Only raise when the title match is unambiguous to prevent short/spoofed titles raising the wrong window.
   if (targetTitle) {
     try {
       const se = Application("System Events");
       const proc = findProcess(se, bundleId, appName);
       const axWins = proc.windows();
+      const targetLower = targetTitle.toLowerCase();
+      const matches = [];
       for (let i = 0; i < axWins.length; i++) {
         const name = String(axWins[i].name() || "");
-        if (name.indexOf(targetTitle) !== -1) {
-          axWins[i].actions.byName("AXRaise").perform();
-          break;
-        }
+        const lower = name.toLowerCase();
+        const isMatch = targetLower.length < 4
+          ? (lower === targetLower || lower.indexOf(targetLower + " - ") === 0)
+          : lower.indexOf(targetLower) !== -1;
+        if (isMatch) matches.push(axWins[i]);
+      }
+      if (matches.length === 1) {
+        matches[0].actions.byName("AXRaise").perform();
       }
     } catch (e) {}
   }
@@ -366,6 +401,9 @@ export function openUrlInBrowser(
   url: string,
   options: { currentTab?: boolean; incognito?: boolean } = {},
 ): void {
+  if (!isAllowedBrowserUrl(url)) {
+    return;
+  }
   const script = `
 function run(argv) {
   const appName = argv[0];
@@ -591,14 +629,16 @@ function run(argv) {
   let prevTitle = "";
   try { prevTitle = String(prevWin.activeTab().title() || ""); } catch (e) {}
 
-  // 1. For moves, try Chrome's native "Move Tab to Another Window" menu (zero reload)
+  // 1. For moves, try Chrome's native "Move Tab to Another Window" menu (zero reload).
+  // Require an unambiguous prefix/exact match so short or spoofed titles never click the wrong window.
   if (closeOriginal && prevTitle) {
     try {
       const se = Application("System Events");
       const proc = findProcess(se, bundleId, appName);
       const menuBar = proc.menuBars[0];
       const parentMenus = ["Tab", "Window"];
-      const matchPrefix = prevTitle.slice(0, 24).toLowerCase();
+      const prevLower = prevTitle.toLowerCase();
+      const matchPrefix = prevLower.slice(0, 24);
 
       for (let m = 0; m < parentMenus.length; m++) {
         try {
@@ -606,15 +646,22 @@ function run(argv) {
           const moveItem = parentMenu.menuItems.byName("Move Tab to Another Window");
           if (!moveItem.exists() || !moveItem.enabled()) continue;
           const subItems = moveItem.menus[0].menuItems();
+          const candidates = [];
           for (let i = 0; i < subItems.length; i++) {
             let itemName = "";
             try { itemName = String(subItems[i].name() || ""); } catch (e) { continue; }
             const lower = itemName.toLowerCase();
             if (!lower || lower === "new window") continue;
-            if (lower.indexOf(matchPrefix) !== -1 || prevTitle.toLowerCase().indexOf(lower) !== -1) {
-              subItems[i].click();
-              return "moved-native";
+            const isMatch = prevLower.length < 4
+              ? (lower === prevLower || lower.indexOf(prevLower + " (") === 0)
+              : lower.indexOf(matchPrefix) === 0;
+            if (isMatch) {
+              candidates.push(subItems[i]);
             }
+          }
+          if (candidates.length === 1) {
+            candidates[0].click();
+            return "moved-native";
           }
         } catch (e) {}
       }

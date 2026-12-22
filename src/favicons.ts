@@ -3,12 +3,26 @@ import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { ensureCachedSqliteCopy } from "./data.ts";
 
+const MAX_FAVICON_BYTES = 256 * 1024;
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function isValidPngBlob(blob: Uint8Array): boolean {
+  if (blob.byteLength < PNG_MAGIC.length || blob.byteLength > MAX_FAVICON_BYTES) {
+    return false;
+  }
+  for (let i = 0; i < PNG_MAGIC.length; i++) {
+    if (blob[i] !== PNG_MAGIC[i]) return false;
+  }
+  return true;
+}
+
 /**
  * Extracts and caches real website PNG favicons from Chrome's local Favicons
  * SQLite database. Lazily copies and opens the SQLite DB only on disk cache misses.
  */
 export class FaviconResolver {
   private readonly faviconsDir: string;
+  private readonly faviconsDirPrefix: string;
   private readonly srcPath: string;
   private readonly cacheDir: string;
   private readonly browserId: string;
@@ -19,11 +33,12 @@ export class FaviconResolver {
   private readonly missCache = new Set<string>();
 
   constructor(profileDir: string, cacheDir: string, browserId: string) {
-    this.faviconsDir = path.join(cacheDir, "favicons", browserId);
+    this.faviconsDir = path.resolve(cacheDir, "favicons", browserId);
+    this.faviconsDirPrefix = this.faviconsDir + path.sep;
     this.srcPath = path.join(profileDir, "Favicons");
     this.cacheDir = cacheDir;
     this.browserId = browserId;
-    fs.mkdirSync(this.faviconsDir, { recursive: true });
+    fs.mkdirSync(this.faviconsDir, { recursive: true, mode: 0o700 });
   }
 
   resolve(rawUrl: string): string | null {
@@ -36,21 +51,31 @@ export class FaviconResolver {
     if (!host || this.missCache.has(host)) return null;
 
     const safeFile = host.replace(/[^a-z0-9.-]/g, "_") + ".png";
-    const cachedFile = path.join(this.faviconsDir, safeFile);
+    const cachedFile = path.resolve(this.faviconsDir, safeFile);
+    if (!cachedFile.startsWith(this.faviconsDirPrefix)) {
+      return null;
+    }
     if (fs.existsSync(cachedFile)) {
       return cachedFile;
     }
 
     const blob = this.queryFaviconBlob(rawUrl, parsed.origin);
-    if (!blob || blob.byteLength === 0) {
+    if (!blob || !isValidPngBlob(blob)) {
       this.missCache.add(host);
       return null;
     }
 
+    const tmpFile = `${cachedFile}.${process.pid}.tmp`;
     try {
-      fs.writeFileSync(cachedFile, blob);
+      fs.writeFileSync(tmpFile, blob, { mode: 0o600 });
+      fs.renameSync(tmpFile, cachedFile);
       return cachedFile;
     } catch {
+      try {
+        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+      } catch {
+        // ignore
+      }
       return null;
     }
   }

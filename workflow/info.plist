@@ -139,8 +139,10 @@
 				<key>runningsubtext</key>
 				<string>Searching focused browser...</string>
 				<key>script</key>
-				<string>export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-node --no-warnings src/search.ts "$1"</string>
+				<string>if [ -x /opt/homebrew/bin/node ]; then NODE_BIN=/opt/homebrew/bin/node
+elif [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node
+else NODE_BIN=$(command -v node); fi
+"$NODE_BIN" --no-warnings src/search.ts "$1"</string>
 				<key>scriptargtype</key>
 				<integer>1</integer>
 				<key>scriptfile</key>
@@ -169,8 +171,10 @@ node --no-warnings src/search.ts "$1"</string>
 				<key>escaping</key>
 				<integer>102</integer>
 				<key>script</key>
-				<string>export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-node --no-warnings src/action.ts "$1"</string>
+				<string>if [ -x /opt/homebrew/bin/node ]; then NODE_BIN=/opt/homebrew/bin/node
+elif [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node
+else NODE_BIN=$(command -v node); fi
+"$NODE_BIN" --no-warnings src/action.ts "$1"</string>
 				<key>scriptargtype</key>
 				<integer>1</integer>
 				<key>scriptfile</key>
@@ -233,8 +237,10 @@ node --no-warnings src/action.ts "$1"</string>
 				<key>escaping</key>
 				<integer>102</integer>
 				<key>script</key>
-				<string>export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-node --no-warnings src/action.ts --copy-current-url</string>
+				<string>if [ -x /opt/homebrew/bin/node ]; then NODE_BIN=/opt/homebrew/bin/node
+elif [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node
+else NODE_BIN=$(command -v node); fi
+"$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
 				<key>scriptargtype</key>
 				<integer>1</integer>
 				<key>scriptfile</key>

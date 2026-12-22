@@ -65,7 +65,7 @@ export interface RankInput {
   limit?: number;
 }
 
-const KNOWN_SCHEMES = /^(https?|chrome|brave|edge|about|file):\/\//i;
+const KNOWN_SCHEMES = /^(https?|chrome|brave|edge|about):\/\//i;
 const LOCALHOST_RE = /^(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/i;
 const BARE_DOMAIN_RE = /^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?(\/[^\s]*)?$/i;
 

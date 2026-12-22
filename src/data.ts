@@ -46,6 +46,7 @@ function atomicCopyFile(src: string, dest: string): void {
   const tmp = `${dest}.${process.pid}.tmp`;
   try {
     fs.copyFileSync(src, tmp);
+    fs.chmodSync(tmp, 0o600);
     fs.renameSync(tmp, dest);
   } catch (err) {
     try {
@@ -57,9 +58,35 @@ function atomicCopyFile(src: string, dest: string): void {
   }
 }
 
+function atomicWritePrivateFile(dest: string, content: string): void {
+  const tmp = `${dest}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, dest);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+}
+
+function removeSqliteWithSidecars(dbPath: string): void {
+  for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`, `${dbPath}.mtime`]) {
+    try {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    } catch {
+      // non-fatal
+    }
+  }
+}
+
 /**
  * Safely copies a Chrome SQLite database (plus any -wal/-shm sidecars) into
- * the workflow cache directory atomically, only when the source file's mtime has changed.
+ * the workflow cache directory atomically with 0600 permissions, only when mtime changed.
  */
 export function ensureCachedSqliteCopy(
   srcPath: string,
@@ -80,7 +107,12 @@ export function ensureCachedSqliteCopy(
   }
 
   const dbDir = path.join(cacheDir, "dbs");
-  fs.mkdirSync(dbDir, { recursive: true });
+  fs.mkdirSync(dbDir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(dbDir, 0o700);
+  } catch {
+    // non-fatal
+  }
 
   const destPath = path.join(dbDir, `${cacheKey}.sqlite`);
   const stampPath = `${destPath}.mtime`;
@@ -105,15 +137,18 @@ export function ensureCachedSqliteCopy(
         fs.unlinkSync(sideDest);
       }
     }
-    fs.writeFileSync(stampPath, stamp, "utf8");
+    atomicWritePrivateFile(stampPath, stamp);
     return destPath;
   } catch {
     return fs.existsSync(destPath) ? destPath : null;
   }
 }
 
+const SAFE_BOOKMARK_SCHEME = /^(https?|chrome|brave):\/\//i;
+
 /**
- * Flattens Chrome's Bookmarks JSON tree into a list of entries with folder breadcrumbs.
+ * Flattens Chrome's Bookmarks JSON tree into a list of entries with folder breadcrumbs,
+ * filtering out dangerous schemes such as javascript: or data:.
  */
 export function flattenBookmarksJson(data: ChromeBookmarksFile): BookmarkEntry[] {
   const results: BookmarkEntry[] = [];
@@ -122,11 +157,13 @@ export function flattenBookmarksJson(data: ChromeBookmarksFile): BookmarkEntry[]
   function walk(node: ChromeBookmarkNode, folderParts: string[]): void {
     if (!node) return;
     if (node.type === "url" && node.url) {
-      results.push({
-        title: node.name || node.url,
-        url: node.url,
-        folder: folderParts.join(" / "),
-      });
+      if (SAFE_BOOKMARK_SCHEME.test(node.url)) {
+        results.push({
+          title: node.name || node.url,
+          url: node.url,
+          folder: folderParts.join(" / "),
+        });
+      }
       return;
     }
     if (Array.isArray(node.children)) {
@@ -218,13 +255,59 @@ export function readSiteSearchEngines(
     byKeyword.set(engine.keyword.toLowerCase(), engine);
   }
 
-  const srcPath = path.join(profileDir, "Web Data");
-  const dbPath = ensureCachedSqliteCopy(srcPath, cacheDir, `${browserId}-webdata`);
-  if (!dbPath) return Array.from(byKeyword.values());
+  // Clean up any legacy full Web Data SQLite copies (which contain autofill/token tables)
+  const legacyDb = path.join(cacheDir, "dbs", `${browserId}-webdata.sqlite`);
+  removeSqliteWithSidecars(legacyDb);
 
-  let db: DatabaseSync | null = null;
+  const srcPath = path.join(profileDir, "Web Data");
+  let stamp = "";
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true });
+    if (!fs.existsSync(srcPath)) return Array.from(byKeyword.values());
+    const st = fs.statSync(srcPath);
+    const walPath = `${srcPath}-wal`;
+    const walMtime = fs.existsSync(walPath) ? fs.statSync(walPath).mtimeMs : 0;
+    stamp = `${st.mtimeMs}:${walMtime}`;
+  } catch {
+    return Array.from(byKeyword.values());
+  }
+
+  // Cache only the minimal extracted search engine JSON (never persist full Web Data SQLite)
+  const jsonCachePath = path.join(cacheDir, `site-searches-${browserId}.json`);
+  try {
+    if (fs.existsSync(jsonCachePath)) {
+      const cached = JSON.parse(fs.readFileSync(jsonCachePath, "utf8")) as {
+        stamp?: string;
+        engines?: SiteSearchEngine[];
+      };
+      if (cached.stamp === stamp && Array.isArray(cached.engines)) {
+        for (const engine of cached.engines) {
+          if (/^https?:\/\//i.test(engine.urlTemplate)) {
+            byKeyword.set(engine.keyword.toLowerCase(), engine);
+          }
+        }
+        return Array.from(byKeyword.values());
+      }
+    }
+  } catch {
+    // refresh extracted cache
+  }
+
+  const dbDir = path.join(cacheDir, "dbs");
+  fs.mkdirSync(dbDir, { recursive: true, mode: 0o700 });
+  const tempDb = path.join(dbDir, `${browserId}-webdata-${process.pid}.tmp.sqlite`);
+  let db: DatabaseSync | null = null;
+  const extracted: SiteSearchEngine[] = [];
+
+  try {
+    atomicCopyFile(srcPath, tempDb);
+    for (const suffix of ["-wal", "-shm"]) {
+      const sideSrc = `${srcPath}${suffix}`;
+      if (fs.existsSync(sideSrc)) {
+        atomicCopyFile(sideSrc, `${tempDb}${suffix}`);
+      }
+    }
+
+    db = new DatabaseSync(tempDb, { readOnly: true });
     const rows = db
       .prepare(`
         SELECT short_name, keyword, url
@@ -237,16 +320,22 @@ export function readSiteSearchEngines(
     for (const row of rows) {
       const kw = (row.keyword || "").trim().toLowerCase();
       if (!kw || kw.startsWith("@")) continue;
-      byKeyword.set(kw, {
+      if (!/^https?:\/\//i.test(row.url || "")) continue;
+      const engine: SiteSearchEngine = {
         name: row.short_name || kw,
         keyword: kw,
         urlTemplate: row.url,
-      });
+      };
+      extracted.push(engine);
+      byKeyword.set(kw, engine);
     }
+
+    atomicWritePrivateFile(jsonCachePath, JSON.stringify({ stamp, engines: extracted }));
   } catch {
     // fallback to defaults
   } finally {
     db?.close();
+    removeSqliteWithSidecars(tempDb);
   }
 
   return Array.from(byKeyword.values());
@@ -274,9 +363,7 @@ export function recordRecentCommandId(cacheDir: string, commandId: string, maxIt
     const existing = readRecentCommandIds(cacheDir).filter((id) => id !== commandId);
     const updated = [commandId, ...existing].slice(0, maxItems);
     const file = path.join(cacheDir, RECENT_COMMANDS_FILE);
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(updated), "utf8");
-    fs.renameSync(tmp, file);
+    atomicWritePrivateFile(file, JSON.stringify(updated));
   } catch {
     // non-fatal
   }
