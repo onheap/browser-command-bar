@@ -19,6 +19,7 @@ export interface BrowserCommand {
     | "close-tab"
     | "close-other-tabs"
     | "close-tabs-right"
+    | "close-duplicate-tabs"
     | "close-window"
     | "reload-tab"
     | "copy-url"
@@ -240,6 +241,15 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "close",
     kind: "jxa",
     jxaAction: "close-tabs-right",
+  },
+  {
+    id: "close-duplicate-tabs",
+    title: "Close Duplicate Tabs",
+    subtitle: "Close duplicate open tabs across windows while keeping active copies",
+    aliases: ["close duplicates", "duplicate tabs", "dedup", "deduplicate", "clean duplicates"],
+    icon: "close",
+    kind: "jxa",
+    jxaAction: "close-duplicate-tabs",
   },
   {
     id: "close-window",

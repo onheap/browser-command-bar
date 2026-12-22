@@ -504,4 +504,21 @@ describe("rankResults intelligent routing", () => {
     });
     assert.ok(onlyCommands.length > 0 && onlyCommands.every((r) => r.kind === "command"));
   });
+
+  it("ranks Close Duplicate Tabs #1 for 'close duplicates' or 'dedup'", () => {
+    for (const q of ["close duplicates", "dedup"]) {
+      const res = rankResults({
+        query: q,
+        tabs: SAMPLE_TABS,
+        bookmarks: SAMPLE_BOOKMARKS,
+        history: SAMPLE_HISTORY,
+        siteSearches: SAMPLE_SITE_SEARCHES,
+        nowMs: NOW,
+      });
+      assert.equal(res[0]?.kind, "command");
+      if (res[0]?.kind === "command") {
+        assert.equal(res[0].command.id, "close-duplicate-tabs");
+      }
+    }
+  });
 });

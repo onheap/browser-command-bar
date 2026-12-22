@@ -892,9 +892,49 @@ function run(argv) {
     }
     return;
   }
+
+  if (action === "close-duplicate-tabs") {
+    const wins = app.windows();
+    const sorted = [];
+    for (let i = 0; i < wins.length; i++) {
+      let idx = i + 1, mode = "normal";
+      try { idx = Number(wins[i].index()); } catch (e) {}
+      try { mode = String(wins[i].mode() || "normal"); } catch (e) {}
+      sorted.push({ win: wins[i], index: idx, mode: mode });
+    }
+    sorted.sort((a, b) => a.index - b.index);
+    const seen = new Set();
+    const toClose = [];
+    for (let pass = 0; pass < 2; pass++) {
+      for (let wi = 0; wi < sorted.length; wi++) {
+        const w = sorted[wi].win;
+        const mode = sorted[wi].mode;
+        let urls = [], activeIdx = 1;
+        try { urls = w.tabs.url(); activeIdx = Number(w.activeTabIndex()); } catch (e) { continue; }
+        for (let ti = 0; ti < urls.length; ti++) {
+          if ((pass === 0) !== (ti + 1 === activeIdx)) continue;
+          const norm = String(urls[ti] || "").trim().toLowerCase().replace(/\\/+$/, "");
+          if (!norm) continue;
+          const key = mode + "|" + norm;
+          if (seen.has(key)) toClose.push({ win: w, tabIndex: ti });
+          else seen.add(key);
+        }
+      }
+    }
+    toClose.sort((a, b) => b.tabIndex - a.tabIndex);
+    let closed = 0;
+    for (let i = 0; i < toClose.length; i++) {
+      try { toClose[i].win.tabs[toClose[i].tabIndex].close(); closed++; } catch (e) {}
+    }
+    return String(closed);
+  }
 }
 `;
-  runJxa(script, [browser.appName, action]);
+  const out = runJxa(script, [browser.appName, action]);
+  if (action === "close-duplicate-tabs") {
+    const count = Number(out) || 0;
+    return count > 0 ? `Closed ${count} duplicate tab${count === 1 ? "" : "s"}` : "No duplicate tabs";
+  }
   return "";
 }
 

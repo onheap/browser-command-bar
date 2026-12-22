@@ -84,9 +84,15 @@ function main(): void {
       if (command) {
         const cacheDir = getCacheDir();
         recordRecentCommandId(cacheDir, command.id);
-        copiedText = executeBrowserCommand(browser, command, {
+        const result = executeBrowserCommand(browser, command, {
           stripTrackingParams: settings.stripTrackingParams,
         });
+        if (command.jxaAction === "close-duplicate-tabs") {
+          closedTabLabel = result;
+          keepOpen = true;
+        } else {
+          copiedText = result;
+        }
         invalidateCachedTabs(cacheDir, browser.id);
       }
       break;
