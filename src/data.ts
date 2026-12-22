@@ -368,3 +368,48 @@ export function recordRecentCommandId(cacheDir: string, commandId: string, maxIt
     // non-fatal
   }
 }
+
+export interface ClosedTabTombstone {
+  windowId: number;
+  tabId: number;
+  closedAt: number;
+}
+
+const CLOSED_TABS_FILE = "closed-tabs.json";
+const CLOSED_TAB_TTL_MS = 3000;
+
+export function readClosedTabTombstones(cacheDir: string, nowMs = Date.now()): ClosedTabTombstone[] {
+  try {
+    const file = path.join(cacheDir, CLOSED_TABS_FILE);
+    if (!fs.existsSync(file)) return [];
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is ClosedTabTombstone =>
+        typeof item?.windowId === "number" &&
+        typeof item?.tabId === "number" &&
+        typeof item?.closedAt === "number" &&
+        nowMs - item.closedAt < CLOSED_TAB_TTL_MS,
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function recordClosedTabTombstone(
+  cacheDir: string,
+  windowId: number,
+  tabId: number,
+  nowMs = Date.now(),
+): void {
+  if (!tabId || tabId <= 0) return;
+  try {
+    const active = readClosedTabTombstones(cacheDir, nowMs).filter(
+      (t) => !(t.windowId === windowId && t.tabId === tabId),
+    );
+    active.push({ windowId, tabId, closedAt: nowMs });
+    atomicWritePrivateFile(path.join(cacheDir, CLOSED_TABS_FILE), JSON.stringify(active));
+  } catch {
+    // non-fatal
+  }
+}

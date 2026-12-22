@@ -105,35 +105,98 @@ export function getActiveProfileDirName(browser: ChromiumBrowser): string {
   }
 }
 
+function fetchTabsForApp(appName: string): OpenTab[] {
+  const script = `
+function run(argv) {
+  const tabs = [];
+  try {
+    const app = Application(argv[0]);
+    const wins = app.windows();
+    for (let wi = 0; wi < wins.length; wi++) {
+      const w = wins[wi];
+      let winId = 0;
+      let winIndex = wi + 1;
+      let activeIdx = 1;
+      let tabIds = [];
+      let titles = [];
+      let urls = [];
+      try {
+        winId = Number(w.id());
+        winIndex = Number(w.index());
+        activeIdx = Number(w.activeTabIndex());
+        titles = w.tabs.title();
+        urls = w.tabs.url();
+        try { tabIds = w.tabs.id(); } catch (e) {}
+      } catch (e) {
+        continue;
+      }
+      for (let ti = 0; ti < urls.length; ti++) {
+        const tabIndex = ti + 1;
+        tabs.push({
+          windowId: winId,
+          windowIndex: winIndex,
+          tabId: Number(tabIds[ti] || 0),
+          tabIndex: tabIndex,
+          title: String(titles[ti] || ""),
+          url: String(urls[ti] || ""),
+          isActive: tabIndex === activeIdx,
+          isFrontWindow: winIndex === 1
+        });
+      }
+    }
+  } catch (e) {}
+  return JSON.stringify(tabs);
+}
+`;
+  try {
+    return JSON.parse(runJxa(script, [appName])) as OpenTab[];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Detects the currently focused Chromium browser and collects all of its open
  * tabs across all windows in a single JXA round trip.
+ * Fast path: skips System Events completely when Alfred passes `focused_app`.
  */
 export function getFocusedBrowserState(): FocusedBrowserState | null {
+  const envFocusedBundle = (process.env.focused_app || "").trim();
+  if (envFocusedBundle) {
+    const directBrowser = findBrowserByBundleId(envFocusedBundle);
+    if (directBrowser) {
+      saveLastBrowserId(directBrowser.id);
+      const profileDirName = getActiveProfileDirName(directBrowser);
+      return {
+        browser: directBrowser,
+        isFocused: true,
+        profileDirName,
+        profileDir: path.join(getBrowserDataDir(directBrowser), profileDirName),
+        tabs: fetchTabsForApp(directBrowser.appName),
+      };
+    }
+  }
+
   const known = BROWSERS.map((b) => ({
     id: b.id,
     bundleId: b.bundleId.toLowerCase(),
     appName: b.appName,
   }));
-  const envFocusedBundle = (process.env.focused_app || "").trim().toLowerCase();
   const lastId = getLastBrowserId() || "";
 
   const script = `
 function run(argv) {
   const known = JSON.parse(argv[0]);
   const lastId = argv[1] || "";
-  const envFocusedBundle = argv[2] || "";
   const se = Application("System Events");
 
-  let frontBundle = envFocusedBundle;
-  if (!frontBundle) {
-    try {
-      const frontProcs = se.applicationProcesses.whose({ frontmost: true })();
-      if (frontProcs.length > 0) {
-        frontBundle = String(frontProcs[0].bundleIdentifier() || "").toLowerCase();
-      }
-    } catch (e) {}
-  }
+  let frontBundle = "";
+  try {
+    const frontProcs = se.applicationProcesses.whose({ frontmost: true })();
+    if (frontProcs.length > 0) {
+      frontBundle = String(frontProcs[0].bundleIdentifier() || "").toLowerCase();
+    }
+  } catch (e) {}
 
   let target = known.find((b) => b.bundleId === frontBundle) || null;
   let isFocused = Boolean(target);
@@ -214,7 +277,7 @@ function run(argv) {
 
   let parsed: { browserId: string | null; isFocused: boolean; tabs: OpenTab[] };
   try {
-    const out = runJxa(script, [JSON.stringify(known), lastId, envFocusedBundle]);
+    const out = runJxa(script, [JSON.stringify(known), lastId]);
     parsed = JSON.parse(out);
   } catch {
     return fallbackDefaultBrowser();

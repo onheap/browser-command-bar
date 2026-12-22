@@ -11,7 +11,7 @@ import {
   resolveBrowserFromIdOrBundle,
   switchToTab,
 } from "./browser.ts";
-import { recordRecentCommandId } from "./data.ts";
+import { recordClosedTabTombstone, recordRecentCommandId } from "./data.ts";
 
 function main(): void {
   const raw = process.argv[2];
@@ -77,6 +77,10 @@ function main(): void {
     }
 
     case "close-tab": {
+      // Optimistically tombstone immediately so the next rerun hides the tab even before Chrome finishes closing it
+      if (payload.tabId && payload.tabId > 0) {
+        recordClosedTabTombstone(getCacheDir(), payload.windowId, payload.tabId);
+      }
       closedTabLabel = closeTabById(browser, payload.windowId, payload.tabIndex, payload.tabId ?? 0);
       keepOpen = true;
       break;

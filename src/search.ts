@@ -4,6 +4,7 @@ import { buildAlfredItems, type AlfredResponse } from "./alfred.ts";
 import { getCacheDir, getFocusedBrowserState } from "./browser.ts";
 import {
   readBookmarks,
+  readClosedTabTombstones,
   readHistory,
   readRecentCommandIds,
   readSiteSearchEngines,
@@ -33,6 +34,13 @@ function main(): void {
 
     const settings = loadWorkflowSettings();
     const cacheDir = getCacheDir();
+    const tombstones = readClosedTabTombstones(cacheDir);
+    const liveTabs =
+      tombstones.length > 0
+        ? state.tabs.filter(
+            (t) => !tombstones.some((x) => x.windowId === t.windowId && x.tabId === t.tabId),
+          )
+        : state.tabs;
     const hasQuery = query.trim().length > 0;
     const bookmarks = readBookmarks(state.profileDir);
     const history = readHistory(
@@ -51,7 +59,7 @@ function main(): void {
 
     const ranked = rankResults({
       query,
-      tabs: state.tabs,
+      tabs: liveTabs,
       bookmarks,
       history,
       siteSearches,

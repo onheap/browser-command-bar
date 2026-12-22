@@ -283,7 +283,7 @@ export function buildAlfredItems(
   const hasOpenTabs = results.some((r) => r.kind === "tab");
 
   return {
-    ...(hasOpenTabs ? { rerun: 0.25 } : {}),
+    ...(hasOpenTabs ? { rerun: 0.1 } : {}),
     skipknowledge: true,
     variables: {
       last_query: query,
