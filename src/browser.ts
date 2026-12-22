@@ -65,123 +65,43 @@ export function sanitizeUrlText(url: string): string {
   return url.replace(BIDI_CONTROL_RE, "").replace(CONTROL_CHARS_RE, "");
 }
 
-const TRACKING_PARAM_EXACT = new Set([
-  "fbclid",
-  "gclid",
-  "gbraid",
-  "wbraid",
-  "dclid",
-  "msclkid",
-  "twclid",
-  "ttclid",
-  "li_fat_id",
-  "yclid",
-  "mc_cid",
-  "mc_eid",
-  "igshid",
-  "igsh",
-  "_hsenc",
-  "_hsmi",
-  "hsctatracking",
-  "mkt_tok",
-  "vero_id",
-  "oly_enc_id",
-  "oly_anon_id",
-  "rb_clickid",
-  "s_cid",
-  "spm",
-]);
+const TRACKING_EXACT = new Set(
+  "fbclid gclid gbraid wbraid dclid msclkid twclid ttclid li_fat_id yclid mc_cid mc_eid igshid igsh _hsenc _hsmi hsctatracking mkt_tok vero_id oly_enc_id oly_anon_id rb_clickid s_cid spm".split(" "),
+);
+const GOOGLE_TRACKING = new Set(
+  "rlz oq gs_lcrp gs_lcp sourceid ie ved ei uact sclient sca_esv bih biw dpr iflsig aqs".split(" "),
+);
+const AMAZON_TRACKING = new Set(
+  "ref ref_ qid sr sprefix crid dib dib_tag tag linkcode camp creative".split(" "),
+);
 
-const TRACKING_PARAM_PREFIXES = ["utm_", "mtm_", "pk_", "hsa_"];
-
-const GOOGLE_SEARCH_TRACKING = new Set([
-  "rlz",
-  "oq",
-  "gs_lcrp",
-  "gs_lcp",
-  "sourceid",
-  "ie",
-  "ved",
-  "ei",
-  "uact",
-  "sclient",
-  "sca_esv",
-  "bih",
-  "biw",
-  "dpr",
-  "iflsig",
-  "aqs",
-]);
-
-const AMAZON_TRACKING_EXACT = new Set([
-  "ref",
-  "ref_",
-  "qid",
-  "sr",
-  "sprefix",
-  "crid",
-  "dib",
-  "dib_tag",
-  "tag",
-  "linkcode",
-  "camp",
-  "creative",
-]);
-
-/**
- * Strips common analytics & click-tracking query parameters (utm_*, fbclid, gclid,
- * YouTube si, X s/t, Google Search noise, Amazon tracking) while leaving clean URLs untouched.
- */
 export function cleanTrackingParams(rawUrl: string): string {
   const sanitized = sanitizeUrlText(rawUrl);
   if (!sanitized.includes("?")) return sanitized;
-
   let parsed: URL;
   try {
     parsed = new URL(sanitized);
   } catch {
     return sanitized;
   }
-
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return sanitized;
-  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return sanitized;
 
   const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-  const isYouTube =
-    host === "youtube.com" ||
-    host === "youtu.be" ||
-    host === "m.youtube.com" ||
-    host === "music.youtube.com";
-  const isSpotify = host === "open.spotify.com";
-  const isTwitter = host === "x.com" || host === "twitter.com";
-  const isGoogleSearch =
-    /^google\.[a-z.]+$/.test(host) && parsed.pathname === "/search";
-  const isAmazon = /^amazon\.[a-z.]+$/.test(host);
-
-  const keysToDelete: string[] = [];
+  const toDelete: string[] = [];
   for (const key of parsed.searchParams.keys()) {
-    const lower = key.toLowerCase();
-    const isTracking =
-      TRACKING_PARAM_EXACT.has(lower) ||
-      TRACKING_PARAM_PREFIXES.some((p) => lower.startsWith(p)) ||
-      (isYouTube && (lower === "si" || lower === "pp" || lower === "feature")) ||
-      (isSpotify && lower === "si") ||
-      (isTwitter && (lower === "s" || lower === "t")) ||
-      (isGoogleSearch && GOOGLE_SEARCH_TRACKING.has(lower)) ||
-      (isAmazon &&
-        (AMAZON_TRACKING_EXACT.has(lower) ||
-          lower.startsWith("pf_rd_") ||
-          lower.startsWith("pd_rd_")));
-    if (isTracking) {
-      keysToDelete.push(key);
-    }
+    const k = key.toLowerCase();
+    const strip =
+      TRACKING_EXACT.has(k) ||
+      /^(utm|mtm|pk|hsa)_/.test(k) ||
+      (/^(m\.|music\.)?youtube\.com$|^youtu\.be$/.test(host) && (k === "si" || k === "pp" || k === "feature")) ||
+      (host === "open.spotify.com" && k === "si") ||
+      ((host === "x.com" || host === "twitter.com") && (k === "s" || k === "t")) ||
+      (/^google\.[a-z.]+$/.test(host) && parsed.pathname === "/search" && GOOGLE_TRACKING.has(k)) ||
+      (/^amazon\.[a-z.]+$/.test(host) && (AMAZON_TRACKING.has(k) || /^p[fd]_rd_/.test(k)));
+    if (strip) toDelete.push(key);
   }
-
-  if (keysToDelete.length === 0) return sanitized;
-  for (const key of keysToDelete) {
-    parsed.searchParams.delete(key);
-  }
+  if (toDelete.length === 0) return sanitized;
+  for (const key of toDelete) parsed.searchParams.delete(key);
   return parsed.toString();
 }
 

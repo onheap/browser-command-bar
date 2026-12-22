@@ -73,20 +73,10 @@ export interface ParsedQueryScope {
 }
 
 const SCOPE_ALIASES: Record<string, Exclude<SearchScope, "all">> = {
-  "@t": "tabs",
-  "@tab": "tabs",
-  "@tabs": "tabs",
-  "@b": "bookmarks",
-  "@bm": "bookmarks",
-  "@bookmark": "bookmarks",
-  "@bookmarks": "bookmarks",
-  "@h": "history",
-  "@hist": "history",
-  "@history": "history",
-  "@c": "commands",
-  "@cmd": "commands",
-  "@command": "commands",
-  "@commands": "commands",
+  "@t": "tabs", "@tab": "tabs", "@tabs": "tabs",
+  "@b": "bookmarks", "@bm": "bookmarks", "@bookmark": "bookmarks", "@bookmarks": "bookmarks",
+  "@h": "history", "@hist": "history", "@history": "history",
+  "@c": "commands", "@cmd": "commands", "@command": "commands", "@commands": "commands",
 };
 
 /**
@@ -286,6 +276,37 @@ function buildOpenTabBookmarkSet(
   return set;
 }
 
+function sortTabsByProximity(tabs: readonly OpenTab[], includeActiveFront: boolean): OpenTab[] {
+  const activeTabIdx = tabs.find((t) => t.isFrontWindow && t.isActive)?.tabIndex ?? 1;
+  const list = includeActiveFront ? [...tabs] : tabs.filter((t) => !(t.isFrontWindow && t.isActive));
+  return list.sort((a, b) => {
+    const aCur = a.isFrontWindow && a.isActive ? 1 : 0;
+    const bCur = b.isFrontWindow && b.isActive ? 1 : 0;
+    if (aCur !== bCur) return aCur - bCur;
+    if (a.isFrontWindow !== b.isFrontWindow) return a.isFrontWindow ? -1 : 1;
+    if (a.isFrontWindow) return Math.abs(a.tabIndex - activeTabIdx) - Math.abs(b.tabIndex - activeTabIdx);
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+    return a.windowIndex - b.windowIndex || a.tabIndex - b.tabIndex;
+  });
+}
+
+function rankHistoryByFrecency(
+  history: readonly HistoryEntry[],
+  nowMs: number,
+  skipUrls?: ReadonlySet<string>,
+): HistoryEntry[] {
+  const seen = new Set<string>(skipUrls);
+  return history
+    .map((entry) => ({
+      entry,
+      norm: normalizeUrl(entry.url),
+      frecency: computeFrecency(entry.visitCount, entry.typedCount, entry.lastVisitMs, nowMs),
+    }))
+    .filter((item) => !seen.has(item.norm) && (seen.add(item.norm), true))
+    .sort((a, b) => b.frecency - a.frecency)
+    .map((item) => item.entry);
+}
+
 export function rankResults(input: RankInput): RankedResult[] {
   const { scope, term: query } = parseQueryScope(input.query);
   const commands = input.commands ?? COMMANDS;
@@ -297,110 +318,60 @@ export function rankResults(input: RankInput): RankedResult[] {
       ? buildOpenTabBookmarkSet(input.tabs, input.bookmarks)
       : new Set<string>();
 
-  // Empty scoped query: "@t", "@b", "@h", or "@c" lists that source directly
-  if (scope !== "all" && !query) {
+  // Empty query (Arc default or empty scope "@t"/"@b"/"@h"/"@c")
+  if (!query) {
     const results: RankedResult[] = [];
     let score = 300;
+    const commandById = new Map(commands.map((c) => [c.id, c]));
+    const addedCmdIds = new Set<string>();
 
     if (scope === "commands") {
-      const commandById = new Map(commands.map((c) => [c.id, c]));
-      const added = new Set<string>();
       for (const id of input.recentCommandIds ?? []) {
         const cmd = commandById.get(id);
-        if (cmd && !added.has(cmd.id)) {
-          added.add(cmd.id);
+        if (cmd && !addedCmdIds.has(cmd.id)) {
+          addedCmdIds.add(cmd.id);
           results.push({ kind: "command", score: score--, command: cmd, isRecent: true });
         }
       }
       for (const cmd of commands) {
-        if (!added.has(cmd.id)) {
-          added.add(cmd.id);
-          results.push({ kind: "command", score: score--, command: cmd });
-        }
+        if (!addedCmdIds.has(cmd.id)) results.push({ kind: "command", score: score--, command: cmd });
       }
       return results.slice(0, limit);
     }
 
     if (scope === "tabs") {
-      const activeFrontTab = input.tabs.find((t) => t.isFrontWindow && t.isActive);
-      const activeTabIdx = activeFrontTab?.tabIndex ?? 1;
-      const orderedTabs = [...input.tabs].sort((a, b) => {
-        const aCurrent = a.isFrontWindow && a.isActive ? 1 : 0;
-        const bCurrent = b.isFrontWindow && b.isActive ? 1 : 0;
-        if (aCurrent !== bCurrent) return aCurrent - bCurrent;
-        if (a.isFrontWindow !== b.isFrontWindow) return a.isFrontWindow ? -1 : 1;
-        if (a.isFrontWindow) {
-          return Math.abs(a.tabIndex - activeTabIdx) - Math.abs(b.tabIndex - activeTabIdx);
-        }
-        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
-        return a.windowIndex - b.windowIndex || a.tabIndex - b.tabIndex;
-      });
-      for (const tab of orderedTabs.slice(0, limit)) {
-        results.push({
+      return sortTabsByProximity(input.tabs, true)
+        .slice(0, limit)
+        .map((tab) => ({
           kind: "tab",
           score: score--,
           tab,
           isBookmarked: bookmarkedUrls.has(normalizeUrl(tab.url)),
-        });
-      }
-      return results;
+        }));
     }
 
     if (scope === "bookmarks") {
-      const historyByUrl = new Map<string, HistoryEntry>();
-      for (const entry of input.history) {
-        const norm = normalizeUrl(entry.url);
-        if (!historyByUrl.has(norm)) historyByUrl.set(norm, entry);
-      }
-      const rankedBookmarks = input.bookmarks
+      const historyByUrl = new Map(input.history.map((h) => [normalizeUrl(h.url), h]));
+      return input.bookmarks
         .map((bm, idx) => {
-          const hist = historyByUrl.get(normalizeUrl(bm.url));
-          const frecency = hist
-            ? computeFrecency(hist.visitCount, hist.typedCount, hist.lastVisitMs, nowMs)
-            : 0;
+          const h = historyByUrl.get(normalizeUrl(bm.url));
+          const frecency = h ? computeFrecency(h.visitCount, h.typedCount, h.lastVisitMs, nowMs) : 0;
           return { bm, idx, frecency };
         })
-        .sort((a, b) => b.frecency - a.frecency || a.idx - b.idx);
-
-      for (const item of rankedBookmarks.slice(0, limit)) {
-        results.push({ kind: "bookmark", score: score--, bookmark: item.bm });
-      }
-      return results;
+        .sort((a, b) => b.frecency - a.frecency || a.idx - b.idx)
+        .slice(0, limit)
+        .map((item) => ({ kind: "bookmark", score: score--, bookmark: item.bm }));
     }
 
-    // scope === "history"
-    const seen = new Set<string>();
-    const rankedHistory = input.history
-      .map((h) => ({
-        entry: h,
-        norm: normalizeUrl(h.url),
-        frecency: computeFrecency(h.visitCount, h.typedCount, h.lastVisitMs, nowMs),
-      }))
-      .filter((item) => {
-        if (seen.has(item.norm)) return false;
-        seen.add(item.norm);
-        return true;
-      })
-      .sort((a, b) => b.frecency - a.frecency);
-
-    for (const item of rankedHistory.slice(0, limit)) {
-      results.push({ kind: "history", score: score--, history: item.entry });
+    if (scope === "history") {
+      return rankHistoryByFrecency(input.history, nowMs)
+        .slice(0, limit)
+        .map((history) => ({ kind: "history", score: score--, history }));
     }
-    return results;
-  }
 
-  // Empty query (Arc-style): top 2 recent/quick commands, other open tabs, then top frequent sites
-  if (!query) {
-    const results: RankedResult[] = [];
-    let score = 300;
+    // Default empty query: top 2 commands, other open tabs, top frequent history, overflow tabs
     const MAX_DEFAULT_COMMANDS = 2;
-
-    // 1. Top 2 recent commands (backfilled from defaults if fewer than 2 used yet)
-    const commandById = new Map(commands.map((c) => [c.id, c]));
-    const addedCmdIds = new Set<string>();
-    const recentIds = input.recentCommandIds ?? [];
-
-    for (const id of recentIds) {
+    for (const id of input.recentCommandIds ?? []) {
       if (addedCmdIds.size >= MAX_DEFAULT_COMMANDS) break;
       const cmd = commandById.get(id);
       if (cmd && !addedCmdIds.has(cmd.id)) {
@@ -408,9 +379,7 @@ export function rankResults(input: RankInput): RankedResult[] {
         results.push({ kind: "command", score: score--, command: cmd, isRecent: true });
       }
     }
-
-    const defaultQuickIds = ["zoom-150", "duplicate-window", "copy-url", "open-settings"];
-    for (const id of defaultQuickIds) {
+    for (const id of ["zoom-150", "duplicate-window", "copy-url", "open-settings"]) {
       if (addedCmdIds.size >= MAX_DEFAULT_COMMANDS) break;
       const cmd = commandById.get(id);
       if (cmd && !addedCmdIds.has(cmd.id)) {
@@ -419,64 +388,18 @@ export function rankResults(input: RankInput): RankedResult[] {
       }
     }
 
-    // 2. Other open tabs (exclude the tab currently in focus; put nearby/front-window & other-window active tabs first)
     const openUrls = new Set(input.tabs.map((t) => normalizeUrl(t.url)));
-    const activeFrontTab = input.tabs.find((t) => t.isFrontWindow && t.isActive);
-    const activeTabIdx = activeFrontTab?.tabIndex ?? 1;
-
-    const otherTabs = input.tabs
-      .filter((t) => !(t.isFrontWindow && t.isActive))
-      .sort((a, b) => {
-        if (a.isFrontWindow !== b.isFrontWindow) return a.isFrontWindow ? -1 : 1;
-        if (a.isFrontWindow) {
-          return Math.abs(a.tabIndex - activeTabIdx) - Math.abs(b.tabIndex - activeTabIdx);
-        }
-        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
-        return a.windowIndex - b.windowIndex || a.tabIndex - b.tabIndex;
-      });
+    const otherTabs = sortTabsByProximity(input.tabs, false);
 
     for (const tab of otherTabs.slice(0, 7)) {
-      results.push({
-        kind: "tab",
-        score: score--,
-        tab,
-        isBookmarked: bookmarkedUrls.has(normalizeUrl(tab.url)),
-      });
+      results.push({ kind: "tab", score: score--, tab, isBookmarked: bookmarkedUrls.has(normalizeUrl(tab.url)) });
     }
-
-    // 3. Top frequent/recent history sites (not already open as tabs)
-    const seenHistory = new Set<string>(openUrls);
-    const rankedHistory = input.history
-      .map((h) => ({
-        entry: h,
-        norm: normalizeUrl(h.url),
-        frecency: computeFrecency(h.visitCount, h.typedCount, h.lastVisitMs, nowMs),
-      }))
-      .filter((item) => {
-        if (seenHistory.has(item.norm)) return false;
-        seenHistory.add(item.norm);
-        return true;
-      })
-      .sort((a, b) => b.frecency - a.frecency);
-
-    for (const item of rankedHistory.slice(0, 5)) {
-      results.push({
-        kind: "history",
-        score: score--,
-        history: item.entry,
-      });
+    for (const history of rankHistoryByFrecency(input.history, nowMs, openUrls).slice(0, 5)) {
+      results.push({ kind: "history", score: score--, history });
     }
-
-    // 4. Overflow: more open tabs below the fold
     for (const tab of otherTabs.slice(7, 14)) {
-      results.push({
-        kind: "tab",
-        score: score--,
-        tab,
-        isBookmarked: bookmarkedUrls.has(normalizeUrl(tab.url)),
-      });
+      results.push({ kind: "tab", score: score--, tab, isBookmarked: bookmarkedUrls.has(normalizeUrl(tab.url)) });
     }
-
     return results.slice(0, limit);
   }
 
