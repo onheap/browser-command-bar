@@ -342,7 +342,7 @@ export function rankResults(input: RankInput): RankedResult[] {
     return results.slice(0, limit);
   }
 
-  const qLower = query.toLowerCase();
+  const qLower = query.slice(0, 256).toLowerCase();
   const tokens = qLower.split(/\s+/).filter(Boolean);
   const results: RankedResult[] = [];
   const seenUrls = new Set<string>();

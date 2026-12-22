@@ -456,8 +456,14 @@ export function copyCurrentTabUrl(browser: ChromiumBrowser, asMarkdown = false):
 function run(argv) {
   const app = Application(argv[0]);
   if (app.windows.length === 0) return JSON.stringify({ title: "", url: "" });
-  const tab = app.windows[0].activeTab();
-  return JSON.stringify({ title: String(tab.title() || ""), url: String(tab.url() || "") });
+  let title = "";
+  let url = "";
+  try {
+    const tab = app.windows[0].activeTab();
+    try { title = String(tab.title() || ""); } catch (e) {}
+    try { url = String(tab.url() || ""); } catch (e) {}
+  } catch (e) {}
+  return JSON.stringify({ title: title, url: url });
 }
 `;
   const raw = runJxa(script, [browser.appName]);
@@ -534,19 +540,24 @@ function run(argv) {
       if (targetTabId > 0) {
         try {
           const ids = w.tabs.id();
+          let foundById = false;
           for (let ti = 0; ti < ids.length; ti++) {
             if (Number(ids[ti]) === targetTabId) {
               resolvedIdx = ti + 1;
+              foundById = true;
               break;
             }
           }
+          if (!foundById) break;
         } catch (e) {}
       }
-      w.activeTabIndex = resolvedIdx;
-      w.index = 1;
-      try {
-        targetTitle = String(w.activeTab().title() || "");
-      } catch (e) {}
+      if (resolvedIdx >= 1 && resolvedIdx <= w.tabs.length) {
+        w.activeTabIndex = resolvedIdx;
+        w.index = 1;
+        try {
+          targetTitle = String(w.activeTab().title() || "");
+        } catch (e) {}
+      }
       break;
     }
   }
@@ -752,7 +763,7 @@ function run(argv) {
     try { mode = String(fw.mode() || "normal"); } catch (e) {}
     try { bounds = fw.bounds(); } catch (e) {}
 
-    const nw = (action === "duplicate-window" && mode === "incognito")
+    const nw = (mode === "incognito")
       ? app.Window({ mode: "incognito" }).make()
       : app.Window().make();
 
@@ -843,28 +854,37 @@ function run(argv) {
   app.activate();
 
   const wins = app.windows();
-  if (wins.length < 2) {
-    if (!closeOriginal && wins.length === 1) {
+  if (wins.length === 0) return "no-window";
+
+  // Sort by z-order index: index 1 = current front window, then previous windows
+  const sorted = [];
+  for (let i = 0; i < wins.length; i++) {
+    let idx = i + 1;
+    let mode = "normal";
+    try { idx = Number(wins[i].index()); } catch (e) {}
+    try { mode = String(wins[i].mode() || "normal"); } catch (e) {}
+    sorted.push({ win: wins[i], index: idx, mode: mode });
+  }
+  sorted.sort((a, b) => a.index - b.index);
+
+  const frontEntry = sorted[0];
+  const frontWin = frontEntry.win;
+  // Never transfer an Incognito tab into a normal window (or vice versa)
+  const prevEntry = sorted.slice(1).find((entry) => entry.mode === frontEntry.mode) || null;
+  if (!prevEntry) {
+    if (!closeOriginal) {
       let url = "";
-      try { url = String(wins[0].activeTab().url() || ""); } catch (e) {}
-      const nw = app.Window().make();
+      try { url = String(frontWin.activeTab().url() || ""); } catch (e) {}
+      const nw = (frontEntry.mode === "incognito")
+        ? app.Window({ mode: "incognito" }).make()
+        : app.Window().make();
       if (url) nw.tabs[0].url = url;
       return "duplicated-new-window";
     }
     return "no-previous-window";
   }
 
-  // Sort by z-order index: index 1 = current front window, index 2 = previous window
-  const sorted = [];
-  for (let i = 0; i < wins.length; i++) {
-    let idx = i + 1;
-    try { idx = Number(wins[i].index()); } catch (e) {}
-    sorted.push({ win: wins[i], index: idx });
-  }
-  sorted.sort((a, b) => a.index - b.index);
-
-  const frontWin = sorted[0].win;
-  const prevWin = sorted[1].win;
+  const prevWin = prevEntry.win;
 
   let prevTitle = "";
   try { prevTitle = String(prevWin.activeTab().title() || ""); } catch (e) {}

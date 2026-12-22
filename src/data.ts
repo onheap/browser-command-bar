@@ -108,7 +108,7 @@ function getSqliteStamp(srcPath: string): string | null {
     const st = fs.statSync(srcPath);
     const walPath = `${srcPath}-wal`;
     const walMtime = fs.existsSync(walPath) ? fs.statSync(walPath).mtimeMs : 0;
-    return `${st.mtimeMs}:${walMtime}`;
+    return `${st.mtimeMs}:${st.size}:${walMtime}`;
   } catch {
     return null;
   }
@@ -138,7 +138,13 @@ export function openTempSqliteClone(
         atomicCopyFile(sideSrc, `${tempDb}${suffix}`);
       }
     }
-    db = new DatabaseSync(tempDb, { readOnly: true });
+    try {
+      db = new DatabaseSync(tempDb, { readOnly: true });
+    } catch {
+      // Allow SQLite to recover WAL/SHM on our private temp clone, then lock to read-only queries
+      db = new DatabaseSync(tempDb);
+      db.exec("PRAGMA query_only = ON");
+    }
     let closed = false;
     return {
       db,
@@ -210,7 +216,8 @@ export function readBookmarks(
     if (!fs.existsSync(filePath)) return [];
 
     if (cacheDir && browserId) {
-      const stamp = String(fs.statSync(filePath).mtimeMs);
+      const st = fs.statSync(filePath);
+      const stamp = `${path.basename(profileDir)}:${st.mtimeMs}:${st.size}`;
       const cachePath = path.join(cacheDir, `bookmarks-${browserId}.json`);
       try {
         if (fs.existsSync(cachePath)) {
@@ -252,7 +259,7 @@ export function readHistory(
   const srcPath = path.join(profileDir, "History");
   const baseStamp = getSqliteStamp(srcPath);
   if (!baseStamp) return [];
-  const stamp = `${baseStamp}:${limit}:v2`;
+  const stamp = `${path.basename(profileDir)}:${baseStamp}:${limit}:v2`;
 
   // Fast path: serve minimal pre-extracted JSON cache (0600) when History mtime hasn't changed
   const jsonCachePath = path.join(cacheDir, `history-${browserId}.json`);
@@ -288,7 +295,7 @@ export function readHistory(
           typed_count,
           CASE
             WHEN last_visit_time > 11644473600000000
-              THEN (last_visit_time / 1000) - 11644473600000
+              THEN CAST((last_visit_time / 1000) - 11644473600000 AS INTEGER)
             ELSE 0
           END AS last_visit_ms
         FROM urls
@@ -345,8 +352,9 @@ export function readSiteSearchEngines(
   }
 
   const srcPath = path.join(profileDir, "Web Data");
-  const stamp = getSqliteStamp(srcPath);
-  if (!stamp) return Array.from(byKeyword.values());
+  const baseStamp = getSqliteStamp(srcPath);
+  if (!baseStamp) return Array.from(byKeyword.values());
+  const stamp = `${path.basename(profileDir)}:${baseStamp}`;
 
   // Cache only the minimal extracted search engine JSON (never persist full Web Data SQLite)
   const jsonCachePath = path.join(cacheDir, `site-searches-${browserId}.json`);

@@ -295,7 +295,7 @@ export function buildAlfredItems(
   const hasOpenTabs = results.some((r) => r.kind === "tab");
 
   return {
-    ...(hasOpenTabs ? { rerun: 0.15 } : {}),
+    ...(hasOpenTabs ? { rerun: 0.1 } : {}),
     skipknowledge: true,
     items,
   };

@@ -17,10 +17,12 @@ import {
   readCachedTabs,
   readHistory,
   readRecentCommandIds,
+  readSiteSearchEngines,
   recordRecentCommandId,
   webkitTimestampToUnixMs,
   writeCachedTabs,
 } from "../src/data.ts";
+import { FaviconResolver } from "../src/favicons.ts";
 
 describe("Chrome data helpers", () => {
   it("flattens nested Chrome bookmarks JSON with folder breadcrumbs", () => {
@@ -243,5 +245,117 @@ describe("Chrome data helpers", () => {
     assert.equal(response.items[0]?.quicklookurl, undefined);
     assert.equal(response.items[1]?.title, "github.com/onheap");
     assert.equal(response.items[1]?.quicklookurl, "https://github.com/onheap");
+    assert.equal(response.rerun, 0.1);
+  });
+
+  it("extracts and sanitizes site search engines from WAL-mode Web Data SQLite without leaking temp DBs", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ccb-webdata-test-"));
+    const profileDir = path.join(tmp, "Default");
+    const cacheDir = path.join(tmp, "cache");
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.mkdirSync(cacheDir, { recursive: true });
+
+    try {
+      const dbPath = path.join(profileDir, "Web Data");
+      const db = new DatabaseSync(dbPath);
+      db.exec("PRAGMA journal_mode = WAL;");
+      db.exec(`
+        CREATE TABLE keywords (
+          short_name TEXT,
+          keyword TEXT,
+          url TEXT,
+          is_active INTEGER
+        );
+      `);
+      const ins = db.prepare(
+        "INSERT INTO keywords (short_name, keyword, url, is_active) VALUES (?, ?, ?, ?)",
+      );
+      ins.run("NPM\u202E", "npm", "https://www.npmjs.com/search?q={searchTerms}", 1);
+      ins.run("Inactive", "off", "https://off.example/q={searchTerms}", 0);
+      ins.run("Built-in", "@bookmarks", "https://example.com/?q={searchTerms}", 1);
+      ins.run("XSS", "xss", "javascript:alert('{searchTerms}')", 1);
+      ins.run("Space", "sp", "https://evil.test/?q={searchTerms} bad", 1);
+      db.close();
+
+      const engines = readSiteSearchEngines(profileDir, cacheDir, "chrome");
+      const npm = engines.find((e) => e.keyword === "npm");
+      assert.deepEqual(npm, {
+        name: "NPM",
+        keyword: "npm",
+        urlTemplate: "https://www.npmjs.com/search?q={searchTerms}",
+      });
+      assert.equal(engines.some((e) => e.keyword === "off"), false);
+      assert.equal(engines.some((e) => e.keyword === "@bookmarks"), false);
+      assert.equal(engines.some((e) => e.keyword === "xss"), false);
+      assert.equal(engines.some((e) => e.keyword === "sp"), false);
+      assert.ok(engines.some((e) => e.keyword === "gh"));
+
+      const dbsDir = path.join(cacheDir, "dbs");
+      const leftover = fs.existsSync(dbsDir) ? fs.readdirSync(dbsDir) : [];
+      assert.deepEqual(leftover, []);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("extracts valid PNG favicons via indexed origin lookup, rejects invalid/oversized blobs, and cleans up temp DBs", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ccb-fav-test-"));
+    const profileDir = path.join(tmp, "Default");
+    const cacheDir = path.join(tmp, "cache");
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.mkdirSync(cacheDir, { recursive: true });
+
+    try {
+      const dbPath = path.join(profileDir, "Favicons");
+      const db = new DatabaseSync(dbPath);
+      db.exec(`
+        CREATE TABLE icon_mapping (page_url TEXT, icon_id INTEGER);
+        CREATE TABLE favicon_bitmaps (icon_id INTEGER, image_data BLOB, width INTEGER);
+      `);
+
+      const validPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+      const invalidBlob = new TextEncoder().encode("<html>not a png</html>");
+      const hugePng = new Uint8Array(256 * 1024 + 16);
+      hugePng.set(validPng, 0);
+
+      const insMap = db.prepare("INSERT INTO icon_mapping (page_url, icon_id) VALUES (?, ?)");
+      const insBmp = db.prepare("INSERT INTO favicon_bitmaps (icon_id, image_data, width) VALUES (?, ?, ?)");
+
+      insMap.run("https://github.com/org/repo", 1);
+      insBmp.run(1, validPng, 32);
+
+      insMap.run("https://github.com.evil.test/trap", 2);
+      insBmp.run(2, validPng, 64);
+
+      insMap.run("https://bad-png.test/", 3);
+      insBmp.run(3, invalidBlob, 32);
+
+      insMap.run("https://huge-png.test/", 4);
+      insBmp.run(4, hugePng, 64);
+
+      db.close();
+
+      const resolver = new FaviconResolver(profileDir, cacheDir, "chrome");
+      try {
+        // Origin range query matches https://github.com/org/repo for another path on github.com
+        const ghIcon = resolver.resolve("https://github.com/onheap/browser-command-bar");
+        assert.ok(ghIcon && fs.existsSync(ghIcon));
+        assert.equal(fs.statSync(ghIcon).mode & 0o777, 0o600);
+
+        // Rejects non-PNG, >256KB PNG, non-HTTP schemes, and unknown hosts
+        assert.equal(resolver.resolve("https://bad-png.test/page"), null);
+        assert.equal(resolver.resolve("https://huge-png.test/page"), null);
+        assert.equal(resolver.resolve("file:///etc/passwd"), null);
+        assert.equal(resolver.resolve("https://missing.example/"), null);
+      } finally {
+        resolver.close();
+      }
+
+      const dbsDir = path.join(cacheDir, "dbs");
+      const leftover = fs.existsSync(dbsDir) ? fs.readdirSync(dbsDir) : [];
+      assert.deepEqual(leftover, []);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

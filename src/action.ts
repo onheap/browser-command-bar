@@ -88,9 +88,12 @@ function main(): void {
     }
 
     case "close-tab": {
+      const cacheDir = getCacheDir();
       // Optimistically tombstone immediately so the next rerun hides the tab even before Chrome finishes closing it
       if (payload.tabId && payload.tabId > 0) {
-        recordClosedTabTombstone(getCacheDir(), payload.windowId, payload.tabId);
+        recordClosedTabTombstone(cacheDir, payload.windowId, payload.tabId);
+      } else {
+        invalidateCachedTabs(cacheDir, browser.id);
       }
       closedTabLabel = closeTabById(browser, payload.windowId, payload.tabIndex, payload.tabId ?? 0);
       keepOpen = true;

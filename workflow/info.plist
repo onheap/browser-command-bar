@@ -210,6 +210,7 @@
 				<string>Searching focused browser...</string>
 				<key>script</key>
 				<string>NODE_BIN=""
+case "$node_path" in "~/"*) node_path="$HOME/${node_path#~/}" ;; esac
 if [ -n "$node_path" ] &amp;&amp; [ -x "$node_path" ]; then NODE_BIN="$node_path"
 elif [ -x /opt/homebrew/bin/node ]; then NODE_BIN=/opt/homebrew/bin/node
 elif [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node
@@ -251,6 +252,7 @@ exec "$NODE_BIN" --no-warnings src/search.ts "$1"</string>
 				<integer>102</integer>
 				<key>script</key>
 				<string>NODE_BIN=""
+case "$node_path" in "~/"*) node_path="$HOME/${node_path#~/}" ;; esac
 if [ -n "$node_path" ] &amp;&amp; [ -x "$node_path" ]; then NODE_BIN="$node_path"
 elif [ -x /opt/homebrew/bin/node ]; then NODE_BIN=/opt/homebrew/bin/node
 elif [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node
@@ -323,6 +325,7 @@ exec "$NODE_BIN" --no-warnings src/action.ts "$1"</string>
 				<integer>102</integer>
 				<key>script</key>
 				<string>NODE_BIN=""
+case "$node_path" in "~/"*) node_path="$HOME/${node_path#~/}" ;; esac
 if [ -n "$node_path" ] &amp;&amp; [ -x "$node_path" ]; then NODE_BIN="$node_path"
 elif [ -x /opt/homebrew/bin/node ]; then NODE_BIN=/opt/homebrew/bin/node
 elif [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node
