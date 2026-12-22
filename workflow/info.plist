@@ -61,18 +61,6 @@
 		<array>
 			<dict>
 				<key>destinationuid</key>
-				<string>A1B2C3D4-1000-4000-8000-000000000002</string>
-				<key>modifiers</key>
-				<integer>0</integer>
-				<key>modifiersubtext</key>
-				<string></string>
-				<key>sourceoutputuid</key>
-				<string>A1B2C3D4-1000-4000-8000-00000000007A</string>
-				<key>vitoclose</key>
-				<false/>
-			</dict>
-			<dict>
-				<key>destinationuid</key>
 				<string>A1B2C3D4-1000-4000-8000-000000000008</string>
 				<key>modifiers</key>
 				<integer>0</integer>
@@ -339,7 +327,7 @@ else NODE_BIN=$(command -v node); fi
 						<key>matchstring</key>
 						<string>1</string>
 						<key>outputlabel</key>
-						<string>Refresh</string>
+						<string>Keep Open</string>
 						<key>uid</key>
 						<string>A1B2C3D4-1000-4000-8000-00000000007A</string>
 					</dict>

@@ -14,6 +14,7 @@ import type { BrowserCommand } from "../config/commands.ts";
 export interface OpenTab {
   windowId: number;
   windowIndex: number; // 1-based (1 = front window)
+  tabId?: number; // Chrome's stable unique tab ID
   tabIndex: number; // 1-based
   title: string;
   url: string;
@@ -174,6 +175,7 @@ function run(argv) {
       let winId = 0;
       let winIndex = wi + 1;
       let activeIdx = 1;
+      let tabIds = [];
       let titles = [];
       let urls = [];
       try {
@@ -182,6 +184,7 @@ function run(argv) {
         activeIdx = Number(w.activeTabIndex());
         titles = w.tabs.title();
         urls = w.tabs.url();
+        try { tabIds = w.tabs.id(); } catch (e) {}
       } catch (e) {
         continue;
       }
@@ -190,6 +193,7 @@ function run(argv) {
         tabs.push({
           windowId: winId,
           windowIndex: winIndex,
+          tabId: Number(tabIds[ti] || 0),
           tabIndex: tabIndex,
           title: String(titles[ti] || ""),
           url: String(urls[ti] || ""),
@@ -326,7 +330,12 @@ function findProcess(se, bundleId, appName) {
 }
 `;
 
-export function switchToTab(browser: ChromiumBrowser, windowId: number, tabIndex: number): void {
+export function switchToTab(
+  browser: ChromiumBrowser,
+  windowId: number,
+  tabIndex: number,
+  tabId = 0,
+): void {
   const script = `
 ${JXA_FIND_PROC_HELPER}
 function run(argv) {
@@ -334,13 +343,26 @@ function run(argv) {
   const bundleId = argv[1];
   const targetWinId = Number(argv[2]);
   const targetTabIdx = Number(argv[3]);
+  const targetTabId = Number(argv[4]);
   const app = Application(appName);
   const wins = app.windows();
   let targetTitle = "";
   for (let i = 0; i < wins.length; i++) {
     const w = wins[i];
     if (Number(w.id()) === targetWinId) {
-      w.activeTabIndex = targetTabIdx;
+      let resolvedIdx = targetTabIdx;
+      if (targetTabId > 0) {
+        try {
+          const ids = w.tabs.id();
+          for (let ti = 0; ti < ids.length; ti++) {
+            if (Number(ids[ti]) === targetTabId) {
+              resolvedIdx = ti + 1;
+              break;
+            }
+          }
+        } catch (e) {}
+      }
+      w.activeTabIndex = resolvedIdx;
       w.index = 1;
       try {
         targetTitle = String(w.activeTab().title() || "");
@@ -374,26 +396,53 @@ function run(argv) {
   }
 }
 `;
-  runJxa(script, [browser.appName, browser.bundleId, String(windowId), String(tabIndex)]);
+  runJxa(script, [
+    browser.appName,
+    browser.bundleId,
+    String(windowId),
+    String(tabIndex),
+    String(tabId),
+  ]);
 }
 
-export function closeTabById(browser: ChromiumBrowser, windowId: number, tabIndex: number): void {
+export function closeTabById(
+  browser: ChromiumBrowser,
+  windowId: number,
+  tabIndex: number,
+  tabId = 0,
+): void {
   const script = `
 function run(argv) {
   const appName = argv[0];
   const targetWinId = Number(argv[1]);
   const targetTabIdx = Number(argv[2]);
+  const targetTabId = Number(argv[3]);
   const app = Application(appName);
   const wins = app.windows();
   for (let i = 0; i < wins.length; i++) {
-    if (Number(wins[i].id()) === targetWinId) {
-      wins[i].tabs[targetTabIdx - 1].close();
+    const w = wins[i];
+    if (Number(w.id()) === targetWinId) {
+      if (targetTabId > 0) {
+        try {
+          const ids = w.tabs.id();
+          for (let ti = 0; ti < ids.length; ti++) {
+            if (Number(ids[ti]) === targetTabId) {
+              w.tabs[ti].close();
+              return;
+            }
+          }
+          return; // Tab already closed — do not close a shifted neighbor
+        } catch (e) {}
+      }
+      if (targetTabIdx >= 1 && targetTabIdx <= w.tabs.length) {
+        w.tabs[targetTabIdx - 1].close();
+      }
       break;
     }
   }
 }
 `;
-  runJxa(script, [browser.appName, String(windowId), String(tabIndex)]);
+  runJxa(script, [browser.appName, String(windowId), String(tabIndex), String(tabId)]);
 }
 
 export function openUrlInBrowser(

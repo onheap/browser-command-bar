@@ -7,8 +7,8 @@ import type { RankedResult } from "./ranker.ts";
 
 export type ActionPayload =
   | { type: "command"; browserId: string; commandId: string }
-  | { type: "switch-tab"; browserId: string; windowId: number; tabIndex: number }
-  | { type: "close-tab"; browserId: string; windowId: number; tabIndex: number }
+  | { type: "switch-tab"; browserId: string; windowId: number; tabId?: number; tabIndex: number }
+  | { type: "close-tab"; browserId: string; windowId: number; tabId?: number; tabIndex: number }
   | {
       type: "open-url";
       browserId: string;
@@ -38,6 +38,7 @@ export interface AlfredItem {
 }
 
 export interface AlfredResponse {
+  rerun?: number;
   skipknowledge?: boolean;
   variables?: Record<string, string>;
   items: AlfredItem[];
@@ -134,14 +135,16 @@ export function buildAlfredItems(
         const { tab, isBookmarked } = result;
         const badge = isBookmarked ? "● ★ Tab" : "● Tab";
         const winLabel = tab.isFrontWindow ? "Current Win" : `Win ${tab.windowIndex}`;
+        const stableTabKey = tab.tabId && tab.tabId > 0 ? String(tab.tabId) : tab.url;
         return {
-          uid: `tab:${browser.id}:${tab.windowId}:${tab.tabIndex}`,
+          uid: `tab:${browser.id}:${tab.windowId}:${stableTabKey}`,
           title: tab.title || shortUrl(tab.url),
           subtitle: `${badge} · ${winLabel} · ${shortUrl(tab.url)}`,
           arg: encodePayload({
             type: "switch-tab",
             browserId: browser.id,
             windowId: tab.windowId,
+            tabId: tab.tabId,
             tabIndex: tab.tabIndex,
           }),
           quicklookurl: tab.url,
@@ -160,6 +163,7 @@ export function buildAlfredItems(
                 type: "close-tab",
                 browserId: browser.id,
                 windowId: tab.windowId,
+                tabId: tab.tabId,
                 tabIndex: tab.tabIndex,
               }),
               icon: assetIcon("close"),
@@ -276,7 +280,10 @@ export function buildAlfredItems(
     }
   });
 
+  const hasOpenTabs = results.some((r) => r.kind === "tab");
+
   return {
+    ...(hasOpenTabs ? { rerun: 0.25 } : {}),
     skipknowledge: true,
     variables: {
       last_query: query,

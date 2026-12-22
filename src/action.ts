@@ -59,12 +59,12 @@ function main(): void {
     }
 
     case "switch-tab": {
-      switchToTab(browser, payload.windowId, payload.tabIndex);
+      switchToTab(browser, payload.windowId, payload.tabIndex, payload.tabId ?? 0);
       break;
     }
 
     case "close-tab": {
-      closeTabById(browser, payload.windowId, payload.tabIndex);
+      closeTabById(browser, payload.windowId, payload.tabIndex, payload.tabId ?? 0);
       keepOpen = true;
       break;
     }
