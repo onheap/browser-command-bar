@@ -22,7 +22,8 @@ export interface BrowserCommand {
     | "close-window"
     | "reload-tab"
     | "copy-url"
-    | "copy-markdown";
+    | "copy-markdown"
+    | "move-tab-prev-window";
   /**
    * For kind === "menu": list of candidate menu paths [Menu, Item, ...Subitems].
    * The first matching enabled menu item is clicked (supports toggle pairs like Pin/Unpin).
@@ -299,6 +300,23 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "new-window",
     kind: "menu",
     menuPaths: [["Tab", "Move Tab to New Window"]],
+  },
+  {
+    id: "move-tab-prev-window",
+    title: "Move Tab to Previous Window",
+    subtitle: "Send the active tab back into the previous browser window",
+    aliases: [
+      "move tab previous",
+      "move tab back",
+      "previous window",
+      "prev window",
+      "merge tab",
+      "send tab back",
+      "move tab to previous window",
+    ],
+    icon: "duplicate-window",
+    kind: "jxa",
+    jxaAction: "move-tab-prev-window",
   },
   {
     id: "bookmark-tab",

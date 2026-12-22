@@ -312,4 +312,21 @@ describe("rankResults intelligent routing", () => {
     const searchIdx = res.findIndex((r) => r.kind === "web-search");
     assert.ok(searchIdx >= 0 && searchIdx <= 2, `expected web-search in top 3, got index ${searchIdx}`);
   });
+
+  it("ranks Move Tab to Previous Window #1 for 'move tab prev' or 'merge tab'", () => {
+    for (const q of ["move tab prev", "merge tab"]) {
+      const res = rankResults({
+        query: q,
+        tabs: SAMPLE_TABS,
+        bookmarks: SAMPLE_BOOKMARKS,
+        history: SAMPLE_HISTORY,
+        siteSearches: SAMPLE_SITE_SEARCHES,
+        nowMs: NOW,
+      });
+      assert.equal(res[0]?.kind, "command");
+      if (res[0]?.kind === "command") {
+        assert.equal(res[0].command.id, "move-tab-prev-window");
+      }
+    }
+  });
 });

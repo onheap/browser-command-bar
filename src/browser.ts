@@ -371,6 +371,11 @@ function executeJxaAction(
   browser: ChromiumBrowser,
   action: NonNullable<BrowserCommand["jxaAction"]>,
 ): void {
+  if (action === "move-tab-prev-window") {
+    executeMoveTabToPreviousWindow(browser);
+    return;
+  }
+
   if (action === "copy-url" || action === "copy-markdown") {
     const script = `
 function run(argv) {
@@ -494,6 +499,94 @@ function run(argv) {
 }
 `;
   runJxa(script, [browser.appName, action]);
+}
+
+function executeMoveTabToPreviousWindow(browser: ChromiumBrowser): void {
+  const script = `
+${JXA_FIND_PROC_HELPER}
+function run(argv) {
+  const appName = argv[0];
+  const bundleId = argv[1];
+  const app = Application(appName);
+  app.activate();
+
+  const wins = app.windows();
+  if (wins.length < 2) return "no-previous-window";
+
+  // Sort by z-order index: index 1 = current front window, index 2 = previous window
+  const sorted = [];
+  for (let i = 0; i < wins.length; i++) {
+    let idx = i + 1;
+    try { idx = Number(wins[i].index()); } catch (e) {}
+    sorted.push({ win: wins[i], index: idx });
+  }
+  sorted.sort((a, b) => a.index - b.index);
+
+  const frontWin = sorted[0].win;
+  const prevWin = sorted[1].win;
+
+  let prevTitle = "";
+  try { prevTitle = String(prevWin.activeTab().title() || ""); } catch (e) {}
+
+  // 1. Try Chrome's native "Move Tab to Another Window" menu (moves live tab without reload)
+  if (prevTitle) {
+    try {
+      const se = Application("System Events");
+      const proc = findProcess(se, bundleId, appName);
+      const menuBar = proc.menuBars[0];
+      const parentMenus = ["Tab", "Window"];
+      const matchPrefix = prevTitle.slice(0, 24).toLowerCase();
+
+      for (let m = 0; m < parentMenus.length; m++) {
+        try {
+          const parentMenu = menuBar.menuBarItems.byName(parentMenus[m]).menus[0];
+          const moveItem = parentMenu.menuItems.byName("Move Tab to Another Window");
+          if (!moveItem.exists() || !moveItem.enabled()) continue;
+          const subItems = moveItem.menus[0].menuItems();
+          for (let i = 0; i < subItems.length; i++) {
+            let itemName = "";
+            try { itemName = String(subItems[i].name() || ""); } catch (e) { continue; }
+            const lower = itemName.toLowerCase();
+            if (!lower || lower === "new window") continue;
+            if (lower.indexOf(matchPrefix) !== -1 || prevTitle.toLowerCase().indexOf(lower) !== -1) {
+              subItems[i].click();
+              return "moved-native";
+            }
+          }
+        } catch (e) {}
+      }
+    } catch (e) {}
+  }
+
+  // 2. Reliable JXA fallback: open active tab URL in previous window, close original, focus previous window
+  let url = "";
+  try { url = String(frontWin.activeTab().url() || ""); } catch (e) {}
+  if (!url) return "no-url";
+
+  prevWin.tabs.push(app.Tab({ url: url }));
+  prevWin.activeTabIndex = prevWin.tabs.length;
+  frontWin.activeTab().close();
+  prevWin.index = 1;
+  app.activate();
+
+  try {
+    const se = Application("System Events");
+    const proc = findProcess(se, bundleId, appName);
+    const axWins = proc.windows();
+    const newTitle = String(prevWin.activeTab().title() || "");
+    for (let i = 0; i < axWins.length; i++) {
+      const name = String(axWins[i].name() || "");
+      if ((newTitle && name.indexOf(newTitle) !== -1) || (prevTitle && name.indexOf(prevTitle) !== -1)) {
+        axWins[i].actions.byName("AXRaise").perform();
+        break;
+      }
+    }
+  } catch (e) {}
+
+  return "moved-jxa";
+}
+`;
+  runJxa(script, [browser.appName, browser.bundleId]);
 }
 
 function executeZoomSteps(browser: ChromiumBrowser, steps: number): void {
