@@ -410,7 +410,7 @@ export function closeTabById(
   windowId: number,
   tabIndex: number,
   tabId = 0,
-): void {
+): string {
   const script = `
 function run(argv) {
   const appName = argv[0];
@@ -422,27 +422,35 @@ function run(argv) {
   for (let i = 0; i < wins.length; i++) {
     const w = wins[i];
     if (Number(w.id()) === targetWinId) {
+      let tabToClose = null;
       if (targetTabId > 0) {
         try {
           const ids = w.tabs.id();
           for (let ti = 0; ti < ids.length; ti++) {
             if (Number(ids[ti]) === targetTabId) {
-              w.tabs[ti].close();
-              return;
+              tabToClose = w.tabs[ti];
+              break;
             }
           }
-          return; // Tab already closed — do not close a shifted neighbor
+          if (!tabToClose) return ""; // Tab already closed — do not close a shifted neighbor
         } catch (e) {}
       }
-      if (targetTabIdx >= 1 && targetTabIdx <= w.tabs.length) {
-        w.tabs[targetTabIdx - 1].close();
+      if (!tabToClose && targetTabIdx >= 1 && targetTabIdx <= w.tabs.length) {
+        tabToClose = w.tabs[targetTabIdx - 1];
+      }
+      if (tabToClose) {
+        let label = "";
+        try { label = String(tabToClose.title() || tabToClose.url() || ""); } catch (e) {}
+        tabToClose.close();
+        return label;
       }
       break;
     }
   }
+  return "";
 }
 `;
-  runJxa(script, [browser.appName, String(windowId), String(tabIndex), String(tabId)]);
+  return runJxa(script, [browser.appName, String(windowId), String(tabIndex), String(tabId)]);
 }
 
 export function openUrlInBrowser(

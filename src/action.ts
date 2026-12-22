@@ -59,6 +59,7 @@ function main(): void {
 
   let keepOpen = false;
   let copiedText = "";
+  let closedTabLabel = "";
 
   switch (payload.type) {
     case "command": {
@@ -76,7 +77,7 @@ function main(): void {
     }
 
     case "close-tab": {
-      closeTabById(browser, payload.windowId, payload.tabIndex, payload.tabId ?? 0);
+      closedTabLabel = closeTabById(browser, payload.windowId, payload.tabIndex, payload.tabId ?? 0);
       keepOpen = true;
       break;
     }
@@ -90,11 +91,11 @@ function main(): void {
     }
   }
 
-  // Signal Alfred's Conditional node: show notification on copy, keep open on close-tab, else hide
+  // Signal Alfred's Conditional node: show notification on copy or close-tab, else hide
   process.stdout.write(
     JSON.stringify({
       alfredworkflow: {
-        arg: copiedText,
+        arg: copiedText || closedTabLabel,
         variables: {
           keep_open: keepOpen ? "1" : "0",
           copied_url: copiedText ? "1" : "0",

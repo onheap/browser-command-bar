@@ -83,6 +83,18 @@
 			</dict>
 			<dict>
 				<key>destinationuid</key>
+				<string>A1B2C3D4-1000-4000-8000-000000000009</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>sourceoutputuid</key>
+				<string>A1B2C3D4-1000-4000-8000-00000000007A</string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+			<dict>
+				<key>destinationuid</key>
 				<string>A1B2C3D4-1000-4000-8000-000000000008</string>
 				<key>modifiers</key>
 				<integer>0</integer>
@@ -363,7 +375,7 @@ else NODE_BIN=$(command -v node); fi
 						<key>matchstring</key>
 						<string>1</string>
 						<key>outputlabel</key>
-						<string>Keep Open</string>
+						<string>Tab Closed</string>
 						<key>uid</key>
 						<string>A1B2C3D4-1000-4000-8000-00000000007A</string>
 					</dict>
@@ -387,6 +399,27 @@ else NODE_BIN=$(command -v node); fi
 			<string>alfred.workflow.utility.hidealfred</string>
 			<key>uid</key>
 			<string>A1B2C3D4-1000-4000-8000-000000000008</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>lastpathcomponent</key>
+				<false/>
+				<key>onlyshowifquerypopulated</key>
+				<true/>
+				<key>removeextension</key>
+				<false/>
+				<key>text</key>
+				<string>{query}</string>
+				<key>title</key>
+				<string>Tab Closed</string>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.output.notification</string>
+			<key>uid</key>
+			<string>A1B2C3D4-1000-4000-8000-000000000009</string>
 			<key>version</key>
 			<integer>1</integer>
 		</dict>
@@ -467,7 +500,14 @@ Modifier Keys:
 			<key>xpos</key>
 			<integer>910</integer>
 			<key>ypos</key>
-			<integer>165</integer>
+			<integer>210</integer>
+		</dict>
+		<key>A1B2C3D4-1000-4000-8000-000000000009</key>
+		<dict>
+			<key>xpos</key>
+			<integer>910</integer>
+			<key>ypos</key>
+			<integer>90</integer>
 		</dict>
 	</dict>
 	<key>userconfigurationconfig</key>
