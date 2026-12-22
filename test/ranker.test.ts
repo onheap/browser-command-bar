@@ -329,4 +329,21 @@ describe("rankResults intelligent routing", () => {
       }
     }
   });
+
+  it("ranks Duplicate Tab to Previous Window #1 for 'dup prev' or 'dup tab prev'", () => {
+    for (const q of ["dup prev", "dup tab prev"]) {
+      const res = rankResults({
+        query: q,
+        tabs: SAMPLE_TABS,
+        bookmarks: SAMPLE_BOOKMARKS,
+        history: SAMPLE_HISTORY,
+        siteSearches: SAMPLE_SITE_SEARCHES,
+        nowMs: NOW,
+      });
+      assert.equal(res[0]?.kind, "command");
+      if (res[0]?.kind === "command") {
+        assert.equal(res[0].command.id, "duplicate-tab-prev-window");
+      }
+    }
+  });
 });

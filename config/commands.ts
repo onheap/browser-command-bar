@@ -23,7 +23,8 @@ export interface BrowserCommand {
     | "reload-tab"
     | "copy-url"
     | "copy-markdown"
-    | "move-tab-prev-window";
+    | "move-tab-prev-window"
+    | "duplicate-tab-prev-window";
   /**
    * For kind === "menu": list of candidate menu paths [Menu, Item, ...Subitems].
    * The first matching enabled menu item is clicked (supports toggle pairs like Pin/Unpin).
@@ -166,6 +167,22 @@ export const COMMANDS: readonly BrowserCommand[] = [
     kind: "jxa",
     jxaAction: "duplicate-tab",
     featured: true,
+  },
+  {
+    id: "duplicate-tab-prev-window",
+    title: "Duplicate Tab to Previous Window",
+    subtitle: "Open a duplicate of the active tab in the previous browser window",
+    aliases: [
+      "duplicate tab previous",
+      "dup tab prev",
+      "dup prev",
+      "duplicate to previous window",
+      "clone tab previous",
+      "duplicate tab back",
+    ],
+    icon: "duplicate-tab",
+    kind: "jxa",
+    jxaAction: "duplicate-tab-prev-window",
   },
   {
     id: "duplicate-window",

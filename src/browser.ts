@@ -372,7 +372,12 @@ function executeJxaAction(
   action: NonNullable<BrowserCommand["jxaAction"]>,
 ): void {
   if (action === "move-tab-prev-window") {
-    executeMoveTabToPreviousWindow(browser);
+    executeTransferTabToPreviousWindow(browser, { closeOriginal: true });
+    return;
+  }
+
+  if (action === "duplicate-tab-prev-window") {
+    executeTransferTabToPreviousWindow(browser, { closeOriginal: false });
     return;
   }
 
@@ -501,17 +506,30 @@ function run(argv) {
   runJxa(script, [browser.appName, action]);
 }
 
-function executeMoveTabToPreviousWindow(browser: ChromiumBrowser): void {
+function executeTransferTabToPreviousWindow(
+  browser: ChromiumBrowser,
+  options: { closeOriginal: boolean },
+): void {
   const script = `
 ${JXA_FIND_PROC_HELPER}
 function run(argv) {
   const appName = argv[0];
   const bundleId = argv[1];
+  const closeOriginal = argv[2] === "1";
   const app = Application(appName);
   app.activate();
 
   const wins = app.windows();
-  if (wins.length < 2) return "no-previous-window";
+  if (wins.length < 2) {
+    if (!closeOriginal && wins.length === 1) {
+      let url = "";
+      try { url = String(wins[0].activeTab().url() || ""); } catch (e) {}
+      const nw = app.Window().make();
+      if (url) nw.tabs[0].url = url;
+      return "duplicated-new-window";
+    }
+    return "no-previous-window";
+  }
 
   // Sort by z-order index: index 1 = current front window, index 2 = previous window
   const sorted = [];
@@ -528,8 +546,8 @@ function run(argv) {
   let prevTitle = "";
   try { prevTitle = String(prevWin.activeTab().title() || ""); } catch (e) {}
 
-  // 1. Try Chrome's native "Move Tab to Another Window" menu (moves live tab without reload)
-  if (prevTitle) {
+  // 1. For moves, try Chrome's native "Move Tab to Another Window" menu (zero reload)
+  if (closeOriginal && prevTitle) {
     try {
       const se = Application("System Events");
       const proc = findProcess(se, bundleId, appName);
@@ -558,14 +576,16 @@ function run(argv) {
     } catch (e) {}
   }
 
-  // 2. Reliable JXA fallback: open active tab URL in previous window, close original, focus previous window
+  // 2. Open active tab URL in previous window, optionally close original, and raise previous window
   let url = "";
   try { url = String(frontWin.activeTab().url() || ""); } catch (e) {}
   if (!url) return "no-url";
 
   prevWin.tabs.push(app.Tab({ url: url }));
   prevWin.activeTabIndex = prevWin.tabs.length;
-  frontWin.activeTab().close();
+  if (closeOriginal) {
+    frontWin.activeTab().close();
+  }
   prevWin.index = 1;
   app.activate();
 
@@ -583,10 +603,10 @@ function run(argv) {
     }
   } catch (e) {}
 
-  return "moved-jxa";
+  return closeOriginal ? "moved-jxa" : "duplicated-jxa";
 }
 `;
-  runJxa(script, [browser.appName, browser.bundleId]);
+  runJxa(script, [browser.appName, browser.bundleId, options.closeOriginal ? "1" : "0"]);
 }
 
 function executeZoomSteps(browser: ChromiumBrowser, steps: number): void {
