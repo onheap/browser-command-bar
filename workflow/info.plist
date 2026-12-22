@@ -1,0 +1,359 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string>com.keyao.chrome-command-bar</string>
+	<key>category</key>
+	<string>Productivity</string>
+	<key>connections</key>
+	<dict>
+		<key>A1B2C3D4-1000-4000-8000-000000000001</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>A1B2C3D4-1000-4000-8000-000000000002</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>A1B2C3D4-1000-4000-8000-000000000002</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>A1B2C3D4-1000-4000-8000-000000000003</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+	</dict>
+	<key>createdby</key>
+	<string>Chrome Command Bar</string>
+	<key>description</key>
+	<string>Arc-inspired Command Bar for Google Chrome, Canary, Dev, Beta, Chromium, and Brave. Trigger with Meta+X (Option+X).</string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>Chrome Command Bar</string>
+	<key>objects</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>action</key>
+				<integer>0</integer>
+				<key>argument</key>
+				<integer>0</integer>
+				<key>focusedappvariable</key>
+				<true/>
+				<key>focusedappvariablename</key>
+				<string>focused_app</string>
+				<key>hotkey</key>
+				<integer>7</integer>
+				<key>hotmod</key>
+				<integer>524288</integer>
+				<key>hotstring</key>
+				<string>X</string>
+				<key>leftcursor</key>
+				<false/>
+				<key>modsmode</key>
+				<integer>0</integer>
+				<key>relatedApps</key>
+				<array>
+					<string>com.google.Chrome</string>
+					<string>com.google.Chrome.canary</string>
+					<string>com.google.Chrome.dev</string>
+					<string>com.google.Chrome.beta</string>
+					<string>org.chromium.Chromium</string>
+					<string>com.brave.Browser</string>
+				</array>
+				<key>relatedAppsMode</key>
+				<integer>1</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.trigger.hotkey</string>
+			<key>uid</key>
+			<string>A1B2C3D4-1000-4000-8000-000000000001</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>alfredfiltersresults</key>
+				<false/>
+				<key>alfredfiltersresultsmatchmode</key>
+				<integer>0</integer>
+				<key>argumenttreatemptyqueryasnil</key>
+				<false/>
+				<key>argumenttrimmode</key>
+				<integer>0</integer>
+				<key>argumenttype</key>
+				<integer>1</integer>
+				<key>escaping</key>
+				<integer>102</integer>
+				<key>keyword</key>
+				<string>{var:command_keyword}</string>
+				<key>queuedelaycustom</key>
+				<integer>1</integer>
+				<key>queuedelayimmediatelyinitially</key>
+				<true/>
+				<key>queuedelaymode</key>
+				<integer>0</integer>
+				<key>queuemode</key>
+				<integer>2</integer>
+				<key>runningsubtext</key>
+				<string>Searching focused browser...</string>
+				<key>script</key>
+				<string>export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+node --no-warnings src/search.ts "$1"</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>subtext</key>
+				<string>Search tabs, bookmarks, history, or run browser commands</string>
+				<key>title</key>
+				<string>Chrome Command Bar</string>
+				<key>type</key>
+				<integer>0</integer>
+				<key>withspace</key>
+				<true/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.scriptfilter</string>
+			<key>uid</key>
+			<string>A1B2C3D4-1000-4000-8000-000000000002</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>concurrently</key>
+				<false/>
+				<key>escaping</key>
+				<integer>102</integer>
+				<key>script</key>
+				<string>export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+node --no-warnings src/action.ts "$1"</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>type</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>A1B2C3D4-1000-4000-8000-000000000003</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+	</array>
+	<key>readme</key>
+	<string>Chrome Command Bar (Arc-inspired) for Alfred 6
+
+Setup:
+1. Double-click the Hotkey node on the left and press Option+X (Meta+X).
+   It is already scoped to Chrome Stable, Canary, Dev, Beta, Chromium, and Brave.
+2. Click "Configure Workflow..." in Alfred 6 to customize your default search engine,
+   open-in-new-tab behavior, favicons, history limit, and global keyword.
+3. When prompted on first use, allow Alfred under:
+   - System Settings &gt; Privacy &amp; Security &gt; Automation (for Chrome control)
+   - System Settings &gt; Privacy &amp; Security &gt; Accessibility (for Pin, Mute, DevTools, Zoom)
+
+Modifier Keys:
+- Enter: Switch to tab / Open URL / Run command
+- Cmd+Enter: Copy URL to clipboard
+- Opt+Enter: Close open tab / Open URL in Incognito window
+- Ctrl+Enter: Toggle open in current tab vs new tab
+- Shift / Cmd+Y: Quick Look URL preview</string>
+	<key>uidata</key>
+	<dict>
+		<key>A1B2C3D4-1000-4000-8000-000000000001</key>
+		<dict>
+			<key>xpos</key>
+			<integer>60</integer>
+			<key>ypos</key>
+			<integer>120</integer>
+		</dict>
+		<key>A1B2C3D4-1000-4000-8000-000000000002</key>
+		<dict>
+			<key>xpos</key>
+			<integer>290</integer>
+			<key>ypos</key>
+			<integer>120</integer>
+		</dict>
+		<key>A1B2C3D4-1000-4000-8000-000000000003</key>
+		<dict>
+			<key>xpos</key>
+			<integer>530</integer>
+			<key>ypos</key>
+			<integer>120</integer>
+		</dict>
+	</dict>
+	<key>userconfigurationconfig</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>cb</string>
+				<key>placeholder</key>
+				<string>cb</string>
+				<key>required</key>
+				<true/>
+				<key>trim</key>
+				<true/>
+			</dict>
+			<key>description</key>
+			<string>Keyword to summon Chrome Command Bar globally from anywhere in Alfred.</string>
+			<key>label</key>
+			<string>Global Keyword</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>command_keyword</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>google</string>
+				<key>pairs</key>
+				<array>
+					<array>
+						<string>Google</string>
+						<string>google</string>
+					</array>
+					<array>
+						<string>DuckDuckGo</string>
+						<string>duckduckgo</string>
+					</array>
+					<array>
+						<string>Perplexity</string>
+						<string>perplexity</string>
+					</array>
+					<array>
+						<string>Kagi</string>
+						<string>kagi</string>
+					</array>
+					<array>
+						<string>Bing</string>
+						<string>bing</string>
+					</array>
+				</array>
+			</dict>
+			<key>description</key>
+			<string>Fallback web search engine when typing a search query.</string>
+			<key>label</key>
+			<string>Default Search Engine</string>
+			<key>type</key>
+			<string>popupbutton</string>
+			<key>variable</key>
+			<string>default_search_engine</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>new_tab</string>
+				<key>pairs</key>
+				<array>
+					<array>
+						<string>Open in New Tab</string>
+						<string>new_tab</string>
+					</array>
+					<array>
+						<string>Open in Current Tab</string>
+						<string>current_tab</string>
+					</array>
+				</array>
+			</dict>
+			<key>description</key>
+			<string>Default behavior when opening a bookmark, history item, or URL (hold Ctrl to invert).</string>
+			<key>label</key>
+			<string>URL Open Mode</string>
+			<key>type</key>
+			<string>popupbutton</string>
+			<key>variable</key>
+			<string>default_open_mode</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<true/>
+				<key>required</key>
+				<false/>
+				<key>text</key>
+				<string>Include menu bar commands (Pin, Mute, DevTools, Zoom, Reopen Tab)</string>
+			</dict>
+			<key>description</key>
+			<string>Requires Accessibility permission for Alfred in macOS System Settings.</string>
+			<key>label</key>
+			<string>Menu Commands</string>
+			<key>type</key>
+			<string>checkbox</string>
+			<key>variable</key>
+			<string>enable_menu_commands</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<true/>
+				<key>required</key>
+				<false/>
+				<key>text</key>
+				<string>Display real website favicons from Chrome's local cache</string>
+			</dict>
+			<key>description</key>
+			<string>Extracts and caches website PNG favicons locally with zero network requests.</string>
+			<key>label</key>
+			<string>Website Favicons</string>
+			<key>type</key>
+			<string>checkbox</string>
+			<key>variable</key>
+			<string>show_favicons</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>1200</string>
+				<key>placeholder</key>
+				<string>1200</string>
+				<key>required</key>
+				<false/>
+				<key>trim</key>
+				<true/>
+			</dict>
+			<key>description</key>
+			<string>Maximum number of recent Chrome history entries to search (100–5000).</string>
+			<key>label</key>
+			<string>History Search Limit</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>history_limit</string>
+		</dict>
+	</array>
+	<key>variablesdontexport</key>
+	<array/>
+	<key>version</key>
+	<string>1.1.3</string>
+	<key>webaddress</key>
+	<string></string>
+</dict>
+</plist>

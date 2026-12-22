@@ -1,0 +1,242 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export interface BookmarkEntry {
+  title: string;
+  url: string;
+  folder: string;
+}
+
+export interface HistoryEntry {
+  title: string;
+  url: string;
+  visitCount: number;
+  typedCount: number;
+  /** Unix timestamp in milliseconds */
+  lastVisitMs: number;
+}
+
+export interface SiteSearchEngine {
+  name: string;
+  keyword: string;
+  /** URL template containing {searchTerms} */
+  urlTemplate: string;
+}
+
+interface ChromeBookmarkNode {
+  type?: string;
+  name?: string;
+  url?: string;
+  children?: ChromeBookmarkNode[];
+}
+
+interface ChromeBookmarksFile {
+  roots?: Record<string, ChromeBookmarkNode>;
+}
+
+const WEBKIT_EPOCH_OFFSET_SEC = 11644473600;
+
+export function webkitTimestampToUnixMs(webkitMicros: number): number {
+  if (!webkitMicros || webkitMicros <= 0) return 0;
+  return Math.floor(webkitMicros / 1000 - WEBKIT_EPOCH_OFFSET_SEC * 1000);
+}
+
+/**
+ * Safely copies a Chrome SQLite database (plus any -wal/-shm sidecars) into
+ * the workflow cache directory only when the source file's mtime has changed.
+ */
+export function ensureCachedSqliteCopy(
+  srcPath: string,
+  cacheDir: string,
+  cacheKey: string,
+): string | null {
+  let srcStat: fs.Stats;
+  let walMtime = 0;
+  try {
+    if (!fs.existsSync(srcPath)) return null;
+    srcStat = fs.statSync(srcPath);
+    const walPath = `${srcPath}-wal`;
+    if (fs.existsSync(walPath)) {
+      walMtime = fs.statSync(walPath).mtimeMs;
+    }
+  } catch {
+    return null;
+  }
+
+  const dbDir = path.join(cacheDir, "dbs");
+  fs.mkdirSync(dbDir, { recursive: true });
+
+  const destPath = path.join(dbDir, `${cacheKey}.sqlite`);
+  const stampPath = `${destPath}.mtime`;
+  const stamp = `${srcStat.mtimeMs}:${walMtime}`;
+
+  try {
+    if (fs.existsSync(destPath) && fs.readFileSync(stampPath, "utf8") === stamp) {
+      return destPath;
+    }
+  } catch {
+    // refresh copy
+  }
+
+  try {
+    fs.copyFileSync(srcPath, destPath);
+    for (const suffix of ["-wal", "-shm"]) {
+      const sideSrc = `${srcPath}${suffix}`;
+      const sideDest = `${destPath}${suffix}`;
+      if (fs.existsSync(sideSrc)) {
+        fs.copyFileSync(sideSrc, sideDest);
+      } else if (fs.existsSync(sideDest)) {
+        fs.unlinkSync(sideDest);
+      }
+    }
+    fs.writeFileSync(stampPath, stamp, "utf8");
+    return destPath;
+  } catch {
+    return fs.existsSync(destPath) ? destPath : null;
+  }
+}
+
+/**
+ * Flattens Chrome's Bookmarks JSON tree into a list of entries with folder breadcrumbs.
+ */
+export function flattenBookmarksJson(data: ChromeBookmarksFile): BookmarkEntry[] {
+  const results: BookmarkEntry[] = [];
+  const roots = data.roots || {};
+
+  function walk(node: ChromeBookmarkNode, folderParts: string[]): void {
+    if (!node) return;
+    if (node.type === "url" && node.url) {
+      results.push({
+        title: node.name || node.url,
+        url: node.url,
+        folder: folderParts.join(" / "),
+      });
+      return;
+    }
+    if (Array.isArray(node.children)) {
+      const nextParts = node.name ? [...folderParts, node.name] : folderParts;
+      for (const child of node.children) {
+        walk(child, nextParts);
+      }
+    }
+  }
+
+  for (const rootNode of Object.values(roots)) {
+    if (rootNode && typeof rootNode === "object") {
+      walk(rootNode, []);
+    }
+  }
+
+  return results;
+}
+
+export function readBookmarks(profileDir: string): BookmarkEntry[] {
+  try {
+    const filePath = path.join(profileDir, "Bookmarks");
+    if (!fs.existsSync(filePath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as ChromeBookmarksFile;
+    return flattenBookmarksJson(parsed);
+  } catch {
+    return [];
+  }
+}
+
+export function readHistory(
+  profileDir: string,
+  cacheDir: string,
+  browserId: string,
+  limit = 1200,
+): HistoryEntry[] {
+  const srcPath = path.join(profileDir, "History");
+  const dbPath = ensureCachedSqliteCopy(srcPath, cacheDir, `${browserId}-history`);
+  if (!dbPath) return [];
+
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const stmt = db.prepare(`
+      SELECT url, title, visit_count, typed_count, last_visit_time
+      FROM urls
+      WHERE hidden = 0
+        AND url NOT LIKE 'chrome-extension://%'
+      ORDER BY last_visit_time DESC
+      LIMIT ?
+    `);
+    const rows = stmt.all(limit) as Array<{
+      url: string;
+      title: string;
+      visit_count: number;
+      typed_count: number;
+      last_visit_time: number;
+    }>;
+
+    return rows.map((row) => ({
+      title: row.title || row.url,
+      url: row.url,
+      visitCount: Number(row.visit_count || 0),
+      typedCount: Number(row.typed_count || 0),
+      lastVisitMs: webkitTimestampToUnixMs(Number(row.last_visit_time || 0)),
+    }));
+  } catch {
+    return [];
+  } finally {
+    db?.close();
+  }
+}
+
+const DEFAULT_SITE_SEARCHES: readonly SiteSearchEngine[] = [
+  { name: "YouTube", keyword: "yt", urlTemplate: "https://www.youtube.com/results?search_query={searchTerms}" },
+  { name: "GitHub", keyword: "gh", urlTemplate: "https://github.com/search?q={searchTerms}" },
+  { name: "Wikipedia", keyword: "wiki", urlTemplate: "https://en.wikipedia.org/w/index.php?search={searchTerms}" },
+  { name: "MDN Web Docs", keyword: "mdn", urlTemplate: "https://developer.mozilla.org/en-US/search?q={searchTerms}" },
+  { name: "Google", keyword: "g", urlTemplate: "https://www.google.com/search?q={searchTerms}" },
+];
+
+export function readSiteSearchEngines(
+  profileDir: string,
+  cacheDir: string,
+  browserId: string,
+): SiteSearchEngine[] {
+  const byKeyword = new Map<string, SiteSearchEngine>();
+  for (const engine of DEFAULT_SITE_SEARCHES) {
+    byKeyword.set(engine.keyword.toLowerCase(), engine);
+  }
+
+  const srcPath = path.join(profileDir, "Web Data");
+  const dbPath = ensureCachedSqliteCopy(srcPath, cacheDir, `${browserId}-webdata`);
+  if (!dbPath) return Array.from(byKeyword.values());
+
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const rows = db
+      .prepare(`
+        SELECT short_name, keyword, url
+        FROM keywords
+        WHERE is_active = 1 AND url LIKE '%{searchTerms}%'
+        LIMIT 80
+      `)
+      .all() as Array<{ short_name: string; keyword: string; url: string }>;
+
+    for (const row of rows) {
+      const kw = (row.keyword || "").trim().toLowerCase();
+      if (!kw || kw.startsWith("@")) continue;
+      byKeyword.set(kw, {
+        name: row.short_name || kw,
+        keyword: kw,
+        urlTemplate: row.url,
+      });
+    }
+  } catch {
+    // fallback to defaults
+  } finally {
+    db?.close();
+  }
+
+  return Array.from(byKeyword.values());
+}
+
+export function buildSiteSearchUrl(engine: SiteSearchEngine, searchTerms: string): string {
+  return engine.urlTemplate.replace("{searchTerms}", encodeURIComponent(searchTerms));
+}

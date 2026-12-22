@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  buildSiteSearchUrl,
+  flattenBookmarksJson,
+  webkitTimestampToUnixMs,
+} from "../src/data.ts";
+
+describe("Chrome data helpers", () => {
+  it("flattens nested Chrome bookmarks JSON with folder breadcrumbs", () => {
+    const entries = flattenBookmarksJson({
+      roots: {
+        bookmark_bar: {
+          type: "folder",
+          name: "Bookmarks Bar",
+          children: [
+            { type: "url", name: "Example", url: "https://example.com" },
+            {
+              type: "folder",
+              name: "Dev",
+              children: [
+                { type: "url", name: "GitHub", url: "https://github.com" },
+              ],
+            },
+          ],
+        },
+      },
+    });
+
+    assert.deepEqual(entries, [
+      { title: "Example", url: "https://example.com", folder: "Bookmarks Bar" },
+      { title: "GitHub", url: "https://github.com", folder: "Bookmarks Bar / Dev" },
+    ]);
+  });
+
+  it("converts Chrome WebKit microsecond timestamps to Unix ms", () => {
+    // 2026-01-01T00:00:00.000Z in Unix seconds = 1767225600
+    const unixSec = 1767225600;
+    const webkitMicros = (unixSec + 11644473600) * 1_000_000;
+    assert.equal(webkitTimestampToUnixMs(webkitMicros), unixSec * 1000);
+    assert.equal(webkitTimestampToUnixMs(0), 0);
+  });
+
+  it("encodes search terms into site search templates", () => {
+    const url = buildSiteSearchUrl(
+      {
+        name: "GitHub",
+        keyword: "gh",
+        urlTemplate: "https://github.com/search?q={searchTerms}",
+      },
+      "chrome command bar",
+    );
+    assert.equal(url, "https://github.com/search?q=chrome%20command%20bar");
+  });
+});

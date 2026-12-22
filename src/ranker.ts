@@ -1,0 +1,425 @@
+import { COMMANDS, type BrowserCommand } from "../config/commands.ts";
+import { SEARCH_ENGINES, type SearchEngineSpec } from "../config/settings.ts";
+import type { OpenTab } from "./browser.ts";
+import {
+  buildSiteSearchUrl,
+  type BookmarkEntry,
+  type HistoryEntry,
+  type SiteSearchEngine,
+} from "./data.ts";
+
+export type RankedResult =
+  | {
+      kind: "command";
+      score: number;
+      command: BrowserCommand;
+    }
+  | {
+      kind: "tab";
+      score: number;
+      tab: OpenTab;
+      isBookmarked: boolean;
+    }
+  | {
+      kind: "bookmark";
+      score: number;
+      bookmark: BookmarkEntry;
+    }
+  | {
+      kind: "history";
+      score: number;
+      history: HistoryEntry;
+    }
+  | {
+      kind: "site-search";
+      score: number;
+      engine: SiteSearchEngine;
+      searchTerms: string;
+      url: string;
+    }
+  | {
+      kind: "direct-url";
+      score: number;
+      url: string;
+      displayUrl: string;
+    }
+  | {
+      kind: "web-search";
+      score: number;
+      engineName: string;
+      query: string;
+      url: string;
+    };
+
+export interface RankInput {
+  query: string;
+  tabs: readonly OpenTab[];
+  bookmarks: readonly BookmarkEntry[];
+  history: readonly HistoryEntry[];
+  siteSearches: readonly SiteSearchEngine[];
+  commands?: readonly BrowserCommand[];
+  searchEngine?: SearchEngineSpec;
+  nowMs?: number;
+  limit?: number;
+}
+
+const KNOWN_SCHEMES = /^(https?|chrome|brave|edge|about|file):\/\//i;
+const LOCALHOST_RE = /^(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/i;
+const BARE_DOMAIN_RE = /^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?(\/[^\s]*)?$/i;
+
+export function parseDirectUrl(rawQuery: string): string | null {
+  const q = rawQuery.trim();
+  if (!q || /\s/.test(q)) return null;
+  if (KNOWN_SCHEMES.test(q)) return q;
+  if (LOCALHOST_RE.test(q)) return `http://${q}`;
+  if (BARE_DOMAIN_RE.test(q)) return `https://${q}`;
+  return null;
+}
+
+export function normalizeUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    const pathname = u.pathname.replace(/\/+$/, "");
+    return `${u.protocol}//${host}${u.port ? `:${u.port}` : ""}${pathname}${u.search}`;
+  } catch {
+    return rawUrl.trim().toLowerCase().replace(/\/+$/, "");
+  }
+}
+
+export function scoreTextMatch(
+  query: string,
+  text: string,
+  options: { allowWordFuzzy?: boolean } = {},
+): number {
+  const q = query.trim().toLowerCase();
+  const t = text.toLowerCase();
+  if (!q || !t) return 0;
+
+  if (t === q) return 100;
+  if (t.startsWith(q)) return 88;
+
+  // Word-boundary exact or prefix match (e.g. "win" in "Duplicate Window")
+  const words = t.split(/[\s\-_/.:?=&]+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    if (words[i] === q) return 84 - Math.min(i * 2, 10);
+    if (words[i].startsWith(q)) return 76 - Math.min(i * 2, 10);
+  }
+
+  const idx = t.indexOf(q);
+  if (idx !== -1) {
+    return Math.max(48, 64 - Math.min(idx, 16));
+  }
+
+  // Tight single-word subsequence fuzzy match (handles typos like "canry" -> "canary"
+  // without matching scattered letters across unrelated words or tracking URLs).
+  if (options.allowWordFuzzy !== false && !q.includes(" ") && q.length >= 3) {
+    let bestWordFuzzy = 0;
+    for (const word of words) {
+      if (word.length < q.length || word.length > q.length * 2 + 2) continue;
+      let qi = 0;
+      let consecutive = 0;
+      let maxConsecutive = 0;
+      for (let wi = 0; wi < word.length && qi < q.length; wi++) {
+        if (word[wi] === q[qi]) {
+          qi++;
+          consecutive++;
+          if (consecutive > maxConsecutive) maxConsecutive = consecutive;
+        } else {
+          consecutive = 0;
+        }
+      }
+      if (qi === q.length) {
+        const density = q.length / word.length;
+        const score = Math.min(46, 24 + maxConsecutive * 4 + Math.round(density * 14));
+        if (score > bestWordFuzzy) bestWordFuzzy = score;
+      }
+    }
+    return bestWordFuzzy;
+  }
+
+  return 0;
+}
+
+export interface MatchField {
+  text: string;
+  allowWordFuzzy?: boolean;
+}
+
+/**
+ * Multi-token matcher: every space-separated query token must match at least one
+ * candidate field. Returns 0 if any token fails to match.
+ */
+export function matchFields(query: string, fields: readonly (string | MatchField)[]): number {
+  const normalizedFields: MatchField[] = fields.map((f) =>
+    typeof f === "string" ? { text: f, allowWordFuzzy: true } : f,
+  );
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return 0;
+
+  let bestFull = 0;
+  for (const field of normalizedFields) {
+    const s = scoreTextMatch(query, field.text, { allowWordFuzzy: field.allowWordFuzzy });
+    if (s > bestFull) bestFull = s;
+  }
+  if (tokens.length === 1) return bestFull;
+
+  let tokenSum = 0;
+  for (const token of tokens) {
+    let bestToken = 0;
+    for (const field of normalizedFields) {
+      const s = scoreTextMatch(token, field.text, { allowWordFuzzy: field.allowWordFuzzy });
+      if (s > bestToken) bestToken = s;
+    }
+    if (bestToken === 0) return 0;
+    tokenSum += bestToken;
+  }
+
+  const tokenAvg = tokenSum / tokens.length;
+  return Math.max(bestFull, tokenAvg * 0.92);
+}
+
+export function computeFrecency(
+  visitCount: number,
+  typedCount: number,
+  lastVisitMs: number,
+  nowMs: number,
+): number {
+  const visitSignal = Math.log2(1 + Math.max(0, visitCount) + Math.max(0, typedCount) * 2);
+  const ageHours = Math.max(0, (nowMs - lastVisitMs) / 3_600_000);
+  // 7-day half-life decay
+  const recency = lastVisitMs > 0 ? Math.exp((-Math.LN2 * ageHours) / (24 * 7)) : 0.05;
+  return Math.min(35, visitSignal * 3.5 + recency * 18);
+}
+
+export function rankResults(input: RankInput): RankedResult[] {
+  const query = input.query.trim();
+  const commands = input.commands ?? COMMANDS;
+  const nowMs = input.nowMs ?? Date.now();
+  const limit = input.limit ?? 20;
+
+  const bookmarkedUrls = new Set(input.bookmarks.map((b) => normalizeUrl(b.url)));
+
+  // Empty query: show open tabs (front window first) + featured commands
+  if (!query) {
+    const results: RankedResult[] = [];
+    let score = 200;
+
+    for (const cmd of commands) {
+      if (cmd.featured) {
+        results.push({ kind: "command", score: score--, command: cmd });
+      }
+    }
+
+    const sortedTabs = [...input.tabs].sort((a, b) => {
+      if (a.isFrontWindow !== b.isFrontWindow) return a.isFrontWindow ? -1 : 1;
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+      return a.windowIndex - b.windowIndex || a.tabIndex - b.tabIndex;
+    });
+
+    for (const tab of sortedTabs.slice(0, 10)) {
+      results.push({
+        kind: "tab",
+        score: score--,
+        tab,
+        isBookmarked: bookmarkedUrls.has(normalizeUrl(tab.url)),
+      });
+    }
+
+    return results.slice(0, limit);
+  }
+
+  const results: RankedResult[] = [];
+  const seenUrls = new Set<string>();
+
+  // 1. Site Search intent: "<keyword> <terms>" (e.g. "yt lofi", "gh alfred")
+  const spaceIdx = query.indexOf(" ");
+  if (spaceIdx > 0) {
+    const kw = query.slice(0, spaceIdx).toLowerCase();
+    const terms = query.slice(spaceIdx + 1).trim();
+    if (terms) {
+      const engine = input.siteSearches.find((e) => e.keyword.toLowerCase() === kw);
+      if (engine) {
+        results.push({
+          kind: "site-search",
+          score: 165,
+          engine,
+          searchTerms: terms,
+          url: buildSiteSearchUrl(engine, terms),
+        });
+      }
+    }
+  } else {
+    // Keyword hint for Tab-to-search (e.g. typing "yt" or "gh")
+    const qLower = query.toLowerCase();
+    for (const engine of input.siteSearches) {
+      if (engine.keyword.toLowerCase() === qLower) {
+        results.push({
+          kind: "site-search",
+          score: 72,
+          engine,
+          searchTerms: "",
+          url: engine.urlTemplate.replace("{searchTerms}", ""),
+        });
+      }
+    }
+  }
+
+  // 2. Browser Commands
+  for (const cmd of commands) {
+    const titleScore = matchFields(query, [cmd.title]);
+    let aliasScore = 0;
+    for (const alias of cmd.aliases) {
+      const s = matchFields(query, [alias]);
+      if (s > aliasScore) aliasScore = s;
+    }
+    const base = Math.max(titleScore, aliasScore);
+    if (base >= 40) {
+      // Exact or prefix alias match feels super crisp (e.g. "settings", "dup", "new win")
+      const boost = aliasScore >= 85 || titleScore >= 85 ? 1.42 : 1.18;
+      results.push({
+        kind: "command",
+        score: base * boost,
+        command: cmd,
+      });
+    }
+  }
+
+  // 3. Open Tabs (highest priority among URL sources — Arc's anti-duplication rule)
+  for (const tab of input.tabs) {
+    const cleanUrl = extractCleanUrl(tab.url);
+    const host = extractHost(tab.url);
+    const match = matchFields(query, [
+      { text: tab.title, allowWordFuzzy: true },
+      { text: host, allowWordFuzzy: false },
+      { text: cleanUrl, allowWordFuzzy: false },
+    ]);
+    if (match >= 36) {
+      const norm = normalizeUrl(tab.url);
+      seenUrls.add(norm);
+      const frontBonus = tab.isFrontWindow ? 6 : 0;
+      results.push({
+        kind: "tab",
+        score: match * 1.3 + frontBonus,
+        tab,
+        isBookmarked: bookmarkedUrls.has(norm),
+      });
+    }
+  }
+
+  // 4. Direct URL navigation intent
+  const directUrl = parseDirectUrl(query);
+  if (directUrl) {
+    const normDirect = normalizeUrl(directUrl);
+    results.push({
+      kind: "direct-url",
+      score: seenUrls.has(normDirect) ? 115 : 148,
+      url: directUrl,
+      displayUrl: directUrl.replace(/^https?:\/\//i, ""),
+    });
+  }
+
+  // 5. Bookmarks (deduplicated against open tabs)
+  const historyByUrl = new Map<string, HistoryEntry>();
+  for (const h of input.history) {
+    const norm = normalizeUrl(h.url);
+    if (!historyByUrl.has(norm)) historyByUrl.set(norm, h);
+  }
+
+  for (const bm of input.bookmarks) {
+    const norm = normalizeUrl(bm.url);
+    if (seenUrls.has(norm)) continue;
+    const cleanUrl = extractCleanUrl(bm.url);
+    const host = extractHost(bm.url);
+    const match = matchFields(query, [
+      { text: bm.title, allowWordFuzzy: true },
+      { text: host, allowWordFuzzy: false },
+      { text: cleanUrl, allowWordFuzzy: false },
+      { text: bm.folder, allowWordFuzzy: false },
+    ]);
+    if (match >= 38) {
+      seenUrls.add(norm);
+      const hist = historyByUrl.get(norm);
+      const frecency = hist
+        ? computeFrecency(hist.visitCount, hist.typedCount, hist.lastVisitMs, nowMs) * 0.45
+        : 0;
+      results.push({
+        kind: "bookmark",
+        score: match * 1.08 + frecency,
+        bookmark: bm,
+      });
+    }
+  }
+
+  // 6. Browsing History (deduplicated against tabs & bookmarks)
+  for (const h of input.history) {
+    const norm = normalizeUrl(h.url);
+    if (seenUrls.has(norm)) continue;
+    const cleanUrl = extractCleanUrl(h.url);
+    const host = extractHost(h.url);
+    const match = matchFields(query, [
+      { text: h.title, allowWordFuzzy: true },
+      { text: host, allowWordFuzzy: false },
+      { text: cleanUrl, allowWordFuzzy: false },
+    ]);
+    if (match >= 40) {
+      seenUrls.add(norm);
+      const frecency = computeFrecency(h.visitCount, h.typedCount, h.lastVisitMs, nowMs);
+      results.push({
+        kind: "history",
+        score: match * 0.92 + frecency,
+        history: h,
+      });
+    }
+  }
+
+  results.sort((a, b) => b.score - a.score);
+
+  const trimmed = results.slice(0, Math.max(1, limit - 1));
+
+  // 7. Arc-style Web Search placement: always surfaced near the top (never buried off-screen).
+  // Placed at #1 when there is no high-confidence match, or right after at most the top 2 strong matches.
+  const searchEngine = input.searchEngine ?? SEARCH_ENGINES.google;
+  const webSearch: RankedResult = {
+    kind: "web-search",
+    score: 92,
+    engineName: searchEngine.name,
+    query,
+    url: searchEngine.urlTemplate.replace("{searchTerms}", encodeURIComponent(query)),
+  };
+
+  let insertAt = 0;
+  while (insertAt < trimmed.length && insertAt < 2 && trimmed[insertAt].score >= 92) {
+    insertAt++;
+  }
+  trimmed.splice(insertAt, 0, webSearch);
+
+  return trimmed.slice(0, limit);
+}
+
+function extractHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Returns host + pathname without noisy query parameters (such as Google's
+ * sourceid=chrome, rlz=, sca_esv=, ved= tracking tokens) or fragments.
+ */
+function extractCleanUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.replace(/^www\./, "");
+    const pathname = u.pathname === "/" ? "" : u.pathname;
+    return `${host}${pathname}`;
+  } catch {
+    return rawUrl;
+  }
+}

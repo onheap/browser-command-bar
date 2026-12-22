@@ -1,0 +1,64 @@
+import { findCommandById } from "../config/commands.ts";
+import type { ActionPayload } from "./alfred.ts";
+import {
+  closeTabById,
+  copyToClipboard,
+  executeBrowserCommand,
+  openUrlInBrowser,
+  resolveBrowserFromIdOrBundle,
+  switchToTab,
+} from "./browser.ts";
+
+function main(): void {
+  const raw = process.argv[2];
+  if (!raw) return;
+
+  let payload: ActionPayload;
+  try {
+    payload = JSON.parse(raw) as ActionPayload;
+  } catch (err) {
+    process.stderr.write(`Invalid action payload: ${String(err)}\n`);
+    process.exit(1);
+  }
+
+  if (payload.type === "copy-text") {
+    copyToClipboard(payload.text);
+    return;
+  }
+
+  const browser = resolveBrowserFromIdOrBundle(payload.browserId);
+  if (!browser) {
+    process.stderr.write(`Unknown browser: ${payload.browserId}\n`);
+    process.exit(1);
+  }
+
+  switch (payload.type) {
+    case "command": {
+      const command = findCommandById(payload.commandId);
+      if (command) {
+        executeBrowserCommand(browser, command);
+      }
+      break;
+    }
+
+    case "switch-tab": {
+      switchToTab(browser, payload.windowId, payload.tabIndex);
+      break;
+    }
+
+    case "close-tab": {
+      closeTabById(browser, payload.windowId, payload.tabIndex);
+      break;
+    }
+
+    case "open-url": {
+      openUrlInBrowser(browser, payload.url, {
+        currentTab: payload.currentTab,
+        incognito: payload.incognito,
+      });
+      break;
+    }
+  }
+}
+
+main();

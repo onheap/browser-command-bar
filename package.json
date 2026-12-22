@@ -1,0 +1,13 @@
+{
+  "name": "chrome-command-bar",
+  "version": "1.1.3",
+  "description": "Arc-inspired Command Bar for the Chrome browser family via Alfred 6",
+  "type": "module",
+  "scripts": {
+    "test": "/opt/homebrew/bin/node --test test/*.test.ts",
+    "icons": "/opt/homebrew/bin/node scripts/generate-icons.ts",
+    "build": "/opt/homebrew/bin/node scripts/generate-icons.ts && /opt/homebrew/bin/node scripts/build-workflow.ts",
+    "install:alfred": "open -a 'Alfred 6' dist/Chrome-Command-Bar.alfredworkflow",
+    "search": "/opt/homebrew/bin/node src/search.ts"
+  }
+}

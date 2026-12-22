@@ -1,0 +1,564 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  BROWSERS,
+  findBrowserByBundleId,
+  findBrowserById,
+  getBrowserDataDir,
+  type ChromiumBrowser,
+} from "../config/browsers.ts";
+import type { BrowserCommand } from "../config/commands.ts";
+
+export interface OpenTab {
+  windowId: number;
+  windowIndex: number; // 1-based (1 = front window)
+  tabIndex: number; // 1-based
+  title: string;
+  url: string;
+  isActive: boolean;
+  isFrontWindow: boolean;
+}
+
+export interface FocusedBrowserState {
+  browser: ChromiumBrowser;
+  isFocused: boolean;
+  profileDirName: string;
+  profileDir: string;
+  tabs: OpenTab[];
+}
+
+export function getCacheDir(): string {
+  const dir = process.env.alfred_workflow_cache || path.join(os.tmpdir(), "chrome-command-bar-cache");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function runJxa(script: string, args: string[] = []): string {
+  return execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", script, ...args], {
+    encoding: "utf8",
+    timeout: 5000,
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+function getLastBrowserId(): string | undefined {
+  try {
+    const file = path.join(getCacheDir(), "last-browser.txt");
+    return fs.readFileSync(file, "utf8").trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveLastBrowserId(browserId: string): void {
+  try {
+    const file = path.join(getCacheDir(), "last-browser.txt");
+    fs.writeFileSync(file, browserId, "utf8");
+  } catch {
+    // non-fatal
+  }
+}
+
+/**
+ * Reads Chrome's Local State JSON to find the last used profile directory
+ * (e.g. "Default" or "Profile 1").
+ */
+export function getActiveProfileDirName(browser: ChromiumBrowser): string {
+  try {
+    const localStatePath = path.join(getBrowserDataDir(browser), "Local State");
+    const raw = fs.readFileSync(localStatePath, "utf8");
+    const parsed = JSON.parse(raw) as { profile?: { last_used?: string } };
+    return parsed.profile?.last_used || "Default";
+  } catch {
+    return "Default";
+  }
+}
+
+/**
+ * Detects the currently focused Chromium browser and collects all of its open
+ * tabs across all windows in a single JXA round trip.
+ */
+export function getFocusedBrowserState(): FocusedBrowserState | null {
+  const known = BROWSERS.map((b) => ({
+    id: b.id,
+    bundleId: b.bundleId.toLowerCase(),
+    appName: b.appName,
+  }));
+  const envFocusedBundle = (process.env.focused_app || "").trim().toLowerCase();
+  const lastId = getLastBrowserId() || "";
+
+  const script = `
+function run(argv) {
+  const known = JSON.parse(argv[0]);
+  const lastId = argv[1] || "";
+  const envFocusedBundle = argv[2] || "";
+  const se = Application("System Events");
+
+  let frontBundle = envFocusedBundle;
+  if (!frontBundle) {
+    try {
+      const frontProcs = se.applicationProcesses.whose({ frontmost: true })();
+      if (frontProcs.length > 0) {
+        frontBundle = String(frontProcs[0].bundleIdentifier() || "").toLowerCase();
+      }
+    } catch (e) {}
+  }
+
+  let target = known.find((b) => b.bundleId === frontBundle) || null;
+  let isFocused = Boolean(target);
+
+  if (!target) {
+    // Fallback: pick a running Chromium browser (preferring the last used one)
+    const runningBundles = new Set();
+    try {
+      const procs = se.applicationProcesses();
+      for (let i = 0; i < procs.length; i++) {
+        try {
+          const bid = String(procs[i].bundleIdentifier() || "").toLowerCase();
+          if (bid) runningBundles.add(bid);
+        } catch (e) {}
+      }
+    } catch (e) {}
+
+    if (lastId) {
+      const prev = known.find((b) => b.id === lastId);
+      if (prev && runningBundles.has(prev.bundleId)) {
+        target = prev;
+      }
+    }
+    if (!target) {
+      target = known.find((b) => runningBundles.has(b.bundleId)) || null;
+    }
+  }
+
+  if (!target) {
+    return JSON.stringify({ browserId: null, isFocused: false, tabs: [] });
+  }
+
+  const tabs = [];
+  try {
+    const app = Application(target.appName);
+    const wins = app.windows();
+    for (let wi = 0; wi < wins.length; wi++) {
+      const w = wins[wi];
+      let winId = 0;
+      let winIndex = wi + 1;
+      let activeIdx = 1;
+      let titles = [];
+      let urls = [];
+      try {
+        winId = Number(w.id());
+        winIndex = Number(w.index());
+        activeIdx = Number(w.activeTabIndex());
+        titles = w.tabs.title();
+        urls = w.tabs.url();
+      } catch (e) {
+        continue;
+      }
+      for (let ti = 0; ti < urls.length; ti++) {
+        const tabIndex = ti + 1;
+        tabs.push({
+          windowId: winId,
+          windowIndex: winIndex,
+          tabIndex: tabIndex,
+          title: String(titles[ti] || ""),
+          url: String(urls[ti] || ""),
+          isActive: tabIndex === activeIdx,
+          isFrontWindow: winIndex === 1
+        });
+      }
+    }
+  } catch (e) {}
+
+  return JSON.stringify({
+    browserId: target.id,
+    isFocused: isFocused,
+    tabs: tabs
+  });
+}
+`;
+
+  let parsed: { browserId: string | null; isFocused: boolean; tabs: OpenTab[] };
+  try {
+    const out = runJxa(script, [JSON.stringify(known), lastId, envFocusedBundle]);
+    parsed = JSON.parse(out);
+  } catch {
+    return fallbackDefaultBrowser();
+  }
+
+  const browser = parsed.browserId ? findBrowserById(parsed.browserId) : undefined;
+  if (!browser) {
+    return fallbackDefaultBrowser();
+  }
+
+  saveLastBrowserId(browser.id);
+  const profileDirName = getActiveProfileDirName(browser);
+  const profileDir = path.join(getBrowserDataDir(browser), profileDirName);
+
+  return {
+    browser,
+    isFocused: parsed.isFocused,
+    profileDirName,
+    profileDir,
+    tabs: parsed.tabs || [],
+  };
+}
+
+function fallbackDefaultBrowser(): FocusedBrowserState | null {
+  for (const browser of BROWSERS) {
+    const dataDir = getBrowserDataDir(browser);
+    if (fs.existsSync(dataDir)) {
+      const profileDirName = getActiveProfileDirName(browser);
+      return {
+        browser,
+        isFocused: false,
+        profileDirName,
+        profileDir: path.join(dataDir, profileDirName),
+        tabs: [],
+      };
+    }
+  }
+  return null;
+}
+
+export function copyToClipboard(text: string): void {
+  execFileSync("/usr/bin/pbcopy", [], { input: text, encoding: "utf8" });
+}
+
+export function switchToTab(browser: ChromiumBrowser, windowId: number, tabIndex: number): void {
+  const script = `
+function run(argv) {
+  const appName = argv[0];
+  const targetWinId = Number(argv[1]);
+  const targetTabIdx = Number(argv[2]);
+  const app = Application(appName);
+  const wins = app.windows();
+  let targetTitle = "";
+  for (let i = 0; i < wins.length; i++) {
+    const w = wins[i];
+    if (Number(w.id()) === targetWinId) {
+      w.activeTabIndex = targetTabIdx;
+      w.index = 1;
+      try {
+        targetTitle = String(w.activeTab().title() || "");
+      } catch (e) {}
+      break;
+    }
+  }
+  app.activate();
+
+  // Raise exact window across multi-window Chrome instances if Accessibility is enabled
+  if (targetTitle) {
+    try {
+      const se = Application("System Events");
+      const proc = se.applicationProcesses.byName(appName);
+      const axWins = proc.windows();
+      for (let i = 0; i < axWins.length; i++) {
+        const name = String(axWins[i].name() || "");
+        if (name.indexOf(targetTitle) !== -1) {
+          axWins[i].actions.byName("AXRaise").perform();
+          break;
+        }
+      }
+    } catch (e) {}
+  }
+}
+`;
+  runJxa(script, [browser.appName, String(windowId), String(tabIndex)]);
+}
+
+export function closeTabById(browser: ChromiumBrowser, windowId: number, tabIndex: number): void {
+  const script = `
+function run(argv) {
+  const appName = argv[0];
+  const targetWinId = Number(argv[1]);
+  const targetTabIdx = Number(argv[2]);
+  const app = Application(appName);
+  const wins = app.windows();
+  for (let i = 0; i < wins.length; i++) {
+    if (Number(wins[i].id()) === targetWinId) {
+      wins[i].tabs[targetTabIdx - 1].close();
+      break;
+    }
+  }
+}
+`;
+  runJxa(script, [browser.appName, String(windowId), String(tabIndex)]);
+}
+
+export function openUrlInBrowser(
+  browser: ChromiumBrowser,
+  url: string,
+  options: { currentTab?: boolean; incognito?: boolean } = {},
+): void {
+  const script = `
+function run(argv) {
+  const appName = argv[0];
+  const url = argv[1];
+  const currentTab = argv[2] === "1";
+  const incognito = argv[3] === "1";
+  const app = Application(appName);
+  app.activate();
+
+  if (incognito) {
+    const w = app.Window({ mode: "incognito" }).make();
+    w.tabs[0].url = url;
+    return;
+  }
+
+  if (app.windows.length === 0) {
+    const w = app.Window().make();
+    w.tabs[0].url = url;
+    return;
+  }
+
+  const fw = app.windows[0];
+  if (currentTab) {
+    fw.activeTab().url = url;
+  } else {
+    const t = app.Tab({ url: url });
+    fw.tabs.push(t);
+    fw.activeTabIndex = fw.tabs.length;
+  }
+}
+`;
+  runJxa(script, [
+    browser.appName,
+    url,
+    options.currentTab ? "1" : "0",
+    options.incognito ? "1" : "0",
+  ]);
+}
+
+export function executeBrowserCommand(browser: ChromiumBrowser, command: BrowserCommand): void {
+  if (command.kind === "chrome-url" && command.chromePath) {
+    const scheme = browser.scheme || "chrome";
+    openUrlInBrowser(browser, `${scheme}://${command.chromePath}`);
+    return;
+  }
+
+  if (command.kind === "jxa" && command.jxaAction) {
+    executeJxaAction(browser, command.jxaAction);
+    return;
+  }
+
+  if (command.kind === "menu") {
+    if (typeof command.zoomSteps === "number") {
+      executeZoomSteps(browser, command.zoomSteps);
+      return;
+    }
+    if (command.menuPaths) {
+      executeMenuAction(browser, command.menuPaths);
+    }
+  }
+}
+
+function executeJxaAction(
+  browser: ChromiumBrowser,
+  action: NonNullable<BrowserCommand["jxaAction"]>,
+): void {
+  if (action === "copy-url" || action === "copy-markdown") {
+    const script = `
+function run(argv) {
+  const app = Application(argv[0]);
+  if (app.windows.length === 0) return JSON.stringify({ title: "", url: "" });
+  const tab = app.windows[0].activeTab();
+  return JSON.stringify({ title: String(tab.title() || ""), url: String(tab.url() || "") });
+}
+`;
+    const raw = runJxa(script, [browser.appName]);
+    const info = JSON.parse(raw) as { title: string; url: string };
+    if (!info.url) return;
+    if (action === "copy-markdown") {
+      const safeTitle = (info.title || info.url).replace(/[\[\]]/g, "\\$&");
+      copyToClipboard(`[${safeTitle}](${info.url})`);
+    } else {
+      copyToClipboard(info.url);
+    }
+    return;
+  }
+
+  const script = `
+function run(argv) {
+  const appName = argv[0];
+  const action = argv[1];
+  const app = Application(appName);
+  app.activate();
+
+  if (action === "new-incognito") {
+    app.Window({ mode: "incognito" }).make();
+    return;
+  }
+
+  if (app.windows.length === 0) {
+    if (action === "new-tab" || action === "new-window" || action === "duplicate-window") {
+      app.Window().make();
+    }
+    return;
+  }
+
+  const fw = app.windows[0];
+
+  if (action === "new-window" || action === "duplicate-window") {
+    let url = "";
+    let mode = "normal";
+    let bounds = null;
+    try { url = String(fw.activeTab().url() || ""); } catch (e) {}
+    try { mode = String(fw.mode() || "normal"); } catch (e) {}
+    try { bounds = fw.bounds(); } catch (e) {}
+
+    const nw = (action === "duplicate-window" && mode === "incognito")
+      ? app.Window({ mode: "incognito" }).make()
+      : app.Window().make();
+
+    if (bounds) {
+      try {
+        nw.bounds = {
+          x: bounds.x + 28,
+          y: bounds.y + 28,
+          width: bounds.width,
+          height: bounds.height
+        };
+      } catch (e) {}
+    }
+
+    if (url) {
+      nw.tabs[0].url = url;
+    }
+    return;
+  }
+
+  if (action === "new-tab") {
+    const t = app.Tab();
+    fw.tabs.push(t);
+    fw.activeTabIndex = fw.tabs.length;
+    return;
+  }
+
+  if (action === "duplicate-tab") {
+    const url = String(fw.activeTab().url() || "");
+    const t = app.Tab({ url: url });
+    fw.tabs.push(t);
+    fw.activeTabIndex = fw.tabs.length;
+    return;
+  }
+
+  if (action === "reload-tab") {
+    fw.activeTab().reload();
+    return;
+  }
+
+  if (action === "close-tab") {
+    fw.activeTab().close();
+    return;
+  }
+
+  if (action === "close-window") {
+    fw.close();
+    return;
+  }
+
+  if (action === "close-other-tabs") {
+    const activeIdx = Number(fw.activeTabIndex());
+    const count = fw.tabs.length;
+    for (let i = count; i >= 1; i--) {
+      if (i !== activeIdx) {
+        fw.tabs[i - 1].close();
+      }
+    }
+    return;
+  }
+
+  if (action === "close-tabs-right") {
+    const activeIdx = Number(fw.activeTabIndex());
+    const count = fw.tabs.length;
+    for (let i = count; i > activeIdx; i--) {
+      fw.tabs[i - 1].close();
+    }
+    return;
+  }
+}
+`;
+  runJxa(script, [browser.appName, action]);
+}
+
+function executeZoomSteps(browser: ChromiumBrowser, steps: number): void {
+  const script = `
+function run(argv) {
+  const appName = argv[0];
+  const steps = Number(argv[1]);
+  const app = Application(appName);
+  app.activate();
+
+  const se = Application("System Events");
+  const proc = se.applicationProcesses.byName(appName);
+  const viewMenu = proc.menuBars[0].menuBarItems.byName("View").menus[0];
+
+  try {
+    const actualSize = viewMenu.menuItems.byName("Actual Size");
+    if (actualSize.exists() && actualSize.enabled()) {
+      actualSize.click();
+      delay(0.04);
+    }
+  } catch (e) {}
+
+  const stepItemName = steps >= 0 ? "Zoom In" : "Zoom Out";
+  const count = Math.abs(steps);
+  for (let i = 0; i < count; i++) {
+    try {
+      const item = viewMenu.menuItems.byName(stepItemName);
+      if (item.exists() && item.enabled()) {
+        item.click();
+        if (i < count - 1) delay(0.03);
+      }
+    } catch (e) {}
+  }
+  return "ok";
+}
+`;
+  runJxa(script, [browser.appName, String(steps)]);
+}
+
+function executeMenuAction(
+  browser: ChromiumBrowser,
+  menuPaths: readonly (readonly string[])[],
+): void {
+  const script = `
+function run(argv) {
+  const appName = argv[0];
+  const candidatePaths = JSON.parse(argv[1]);
+  const app = Application(appName);
+  app.activate();
+
+  const se = Application("System Events");
+  const proc = se.applicationProcesses.byName(appName);
+  const menuBar = proc.menuBars[0];
+
+  for (let p = 0; p < candidatePaths.length; p++) {
+    const steps = candidatePaths[p];
+    try {
+      let current = menuBar.menuBarItems.byName(steps[0]).menus[0];
+      for (let s = 1; s < steps.length; s++) {
+        const item = current.menuItems.byName(steps[s]);
+        if (s === steps.length - 1) {
+          if (item.exists() && item.enabled()) {
+            item.click();
+            return "ok";
+          }
+        } else {
+          current = item.menus[0];
+        }
+      }
+    } catch (e) {}
+  }
+  return "not-found";
+}
+`;
+  runJxa(script, [browser.appName, JSON.stringify(menuPaths)]);
+}
+
+export function resolveBrowserFromIdOrBundle(idOrBundle: string): ChromiumBrowser | undefined {
+  return findBrowserById(idOrBundle) || findBrowserByBundleId(idOrBundle);
+}
