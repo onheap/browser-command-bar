@@ -255,3 +255,29 @@ export function readSiteSearchEngines(
 export function buildSiteSearchUrl(engine: SiteSearchEngine, searchTerms: string): string {
   return engine.urlTemplate.replace("{searchTerms}", encodeURIComponent(searchTerms));
 }
+
+const RECENT_COMMANDS_FILE = "recent-commands.json";
+
+export function readRecentCommandIds(cacheDir: string): string[] {
+  try {
+    const file = path.join(cacheDir, RECENT_COMMANDS_FILE);
+    if (!fs.existsSync(file)) return [];
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function recordRecentCommandId(cacheDir: string, commandId: string, maxItems = 10): void {
+  try {
+    const existing = readRecentCommandIds(cacheDir).filter((id) => id !== commandId);
+    const updated = [commandId, ...existing].slice(0, maxItems);
+    const file = path.join(cacheDir, RECENT_COMMANDS_FILE);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(updated), "utf8");
+    fs.renameSync(tmp, file);
+  } catch {
+    // non-fatal
+  }
+}

@@ -2,7 +2,12 @@ import { COMMANDS } from "../config/commands.ts";
 import { loadWorkflowSettings } from "../config/settings.ts";
 import { buildAlfredItems, type AlfredResponse } from "./alfred.ts";
 import { getCacheDir, getFocusedBrowserState } from "./browser.ts";
-import { readBookmarks, readHistory, readSiteSearchEngines } from "./data.ts";
+import {
+  readBookmarks,
+  readHistory,
+  readRecentCommandIds,
+  readSiteSearchEngines,
+} from "./data.ts";
 import { FaviconResolver } from "./favicons.ts";
 import { rankResults } from "./ranker.ts";
 
@@ -30,12 +35,16 @@ function main(): void {
     const cacheDir = getCacheDir();
     const hasQuery = query.trim().length > 0;
     const bookmarks = readBookmarks(state.profileDir);
-    const history = hasQuery
-      ? readHistory(state.profileDir, cacheDir, state.browser.id, settings.historyLimit)
-      : [];
+    const history = readHistory(
+      state.profileDir,
+      cacheDir,
+      state.browser.id,
+      hasQuery ? settings.historyLimit : Math.min(120, settings.historyLimit),
+    );
     const siteSearches = hasQuery
       ? readSiteSearchEngines(state.profileDir, cacheDir, state.browser.id)
       : [];
+    const recentCommandIds = hasQuery ? [] : readRecentCommandIds(cacheDir);
     const activeCommands = settings.enableMenuCommands
       ? COMMANDS
       : COMMANDS.filter((c) => c.kind !== "menu");
@@ -46,6 +55,7 @@ function main(): void {
       bookmarks,
       history,
       siteSearches,
+      recentCommandIds,
       commands: activeCommands,
       searchEngine: settings.searchEngine,
       limit: 18,

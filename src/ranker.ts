@@ -13,6 +13,7 @@ export type RankedResult =
       kind: "command";
       score: number;
       command: BrowserCommand;
+      isRecent?: boolean;
     }
   | {
       kind: "tab";
@@ -57,6 +58,7 @@ export interface RankInput {
   bookmarks: readonly BookmarkEntry[];
   history: readonly HistoryEntry[];
   siteSearches: readonly SiteSearchEngine[];
+  recentCommandIds?: readonly string[];
   commands?: readonly BrowserCommand[];
   searchEngine?: SearchEngineSpec;
   nowMs?: number;
@@ -222,30 +224,97 @@ export function rankResults(input: RankInput): RankedResult[] {
 
   const bookmarkedUrls = new Set(input.bookmarks.map((b) => normalizeUrl(b.url)));
 
-  // Empty query: show open tabs (front window first) + featured commands
+  // Empty query (Arc-style): top 3 recent/quick commands, other open tabs, then top frequent sites
   if (!query) {
     const results: RankedResult[] = [];
-    let score = 200;
+    let score = 300;
 
-    for (const cmd of commands) {
-      if (cmd.featured) {
+    // 1. Top 3 recent commands (backfilled from featured defaults if fewer than 3 used yet)
+    const commandById = new Map(commands.map((c) => [c.id, c]));
+    const addedCmdIds = new Set<string>();
+    const recentIds = input.recentCommandIds ?? [];
+
+    for (const id of recentIds) {
+      if (addedCmdIds.size >= 3) break;
+      const cmd = commandById.get(id);
+      if (cmd && !addedCmdIds.has(cmd.id)) {
+        addedCmdIds.add(cmd.id);
+        results.push({ kind: "command", score: score--, command: cmd, isRecent: true });
+      }
+    }
+
+    const defaultQuickIds = ["zoom-150", "duplicate-window", "copy-url", "open-settings"];
+    for (const id of defaultQuickIds) {
+      if (addedCmdIds.size >= 3) break;
+      const cmd = commandById.get(id);
+      if (cmd && !addedCmdIds.has(cmd.id)) {
+        addedCmdIds.add(cmd.id);
         results.push({ kind: "command", score: score--, command: cmd });
       }
     }
 
-    const sortedTabs = [...input.tabs].sort((a, b) => {
-      if (a.isFrontWindow !== b.isFrontWindow) return a.isFrontWindow ? -1 : 1;
-      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
-      return a.windowIndex - b.windowIndex || a.tabIndex - b.tabIndex;
-    });
+    // 2. Other open tabs (exclude the tab currently in focus; put nearby/front-window & other-window active tabs first)
+    const openUrls = new Set(input.tabs.map((t) => normalizeUrl(t.url)));
+    const activeFrontTab = input.tabs.find((t) => t.isFrontWindow && t.isActive);
+    const activeTabIdx = activeFrontTab?.tabIndex ?? 1;
 
-    for (const tab of sortedTabs.slice(0, 10)) {
+    const otherTabs = input.tabs
+      .filter((t) => !(t.isFrontWindow && t.isActive))
+      .sort((a, b) => {
+        if (a.isFrontWindow !== b.isFrontWindow) return a.isFrontWindow ? -1 : 1;
+        if (a.isFrontWindow) {
+          return Math.abs(a.tabIndex - activeTabIdx) - Math.abs(b.tabIndex - activeTabIdx);
+        }
+        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+        return a.windowIndex - b.windowIndex || a.tabIndex - b.tabIndex;
+      });
+
+    for (const tab of otherTabs.slice(0, 4)) {
       results.push({
         kind: "tab",
         score: score--,
         tab,
         isBookmarked: bookmarkedUrls.has(normalizeUrl(tab.url)),
       });
+    }
+
+    // 3. Top frequent/recent history sites (not already open as tabs)
+    const seenHistory = new Set<string>(openUrls);
+    const rankedHistory = input.history
+      .map((h) => ({
+        entry: h,
+        norm: normalizeUrl(h.url),
+        frecency: computeFrecency(h.visitCount, h.typedCount, h.lastVisitMs, nowMs),
+      }))
+      .filter((item) => {
+        if (seenHistory.has(item.norm)) return false;
+        seenHistory.add(item.norm);
+        return true;
+      })
+      .sort((a, b) => b.frecency - a.frecency);
+
+    for (const item of rankedHistory.slice(0, 4)) {
+      results.push({
+        kind: "history",
+        score: score--,
+        history: item.entry,
+      });
+    }
+
+    // 4. Overflow: more open tabs & remaining featured commands below the fold
+    for (const tab of otherTabs.slice(4, 10)) {
+      results.push({
+        kind: "tab",
+        score: score--,
+        tab,
+        isBookmarked: bookmarkedUrls.has(normalizeUrl(tab.url)),
+      });
+    }
+    for (const cmd of commands) {
+      if (cmd.featured && !addedCmdIds.has(cmd.id)) {
+        addedCmdIds.add(cmd.id);
+        results.push({ kind: "command", score: score--, command: cmd });
+      }
     }
 
     return results.slice(0, limit);

@@ -111,11 +111,12 @@ export function buildAlfredItems(
   const items: AlfredItem[] = results.map((result) => {
     switch (result.kind) {
       case "command": {
-        const { command } = result;
+        const { command, isRecent } = result;
+        const prefix = isRecent ? `↺ Recent · ${browser.name}` : `⌘ ${browser.name}`;
         return {
           uid: `cmd:${browser.id}:${command.id}`,
           title: command.title,
-          subtitle: `⌘ ${browser.name} · ${command.subtitle}`,
+          subtitle: `${prefix} · ${command.subtitle}`,
           arg: encodePayload({
             type: "command",
             browserId: browser.id,

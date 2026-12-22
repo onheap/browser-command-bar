@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 import {
   buildSiteSearchUrl,
   flattenBookmarksJson,
+  readRecentCommandIds,
+  recordRecentCommandId,
   webkitTimestampToUnixMs,
 } from "../src/data.ts";
 
@@ -51,5 +56,17 @@ describe("Chrome data helpers", () => {
       "chrome command bar",
     );
     assert.equal(url, "https://github.com/search?q=chrome%20command%20bar");
+  });
+
+  it("persists recent commands in deduplicated MRU order", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ccb-recent-test-"));
+    try {
+      recordRecentCommandId(tmp, "zoom-150");
+      recordRecentCommandId(tmp, "duplicate-window");
+      recordRecentCommandId(tmp, "zoom-150");
+      assert.deepEqual(readRecentCommandIds(tmp), ["zoom-150", "duplicate-window"]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

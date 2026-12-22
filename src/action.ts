@@ -4,10 +4,12 @@ import {
   closeTabById,
   copyToClipboard,
   executeBrowserCommand,
+  getCacheDir,
   openUrlInBrowser,
   resolveBrowserFromIdOrBundle,
   switchToTab,
 } from "./browser.ts";
+import { recordRecentCommandId } from "./data.ts";
 
 function main(): void {
   const raw = process.argv[2];
@@ -36,6 +38,7 @@ function main(): void {
     case "command": {
       const command = findCommandById(payload.commandId);
       if (command) {
+        recordRecentCommandId(getCacheDir(), command.id);
         executeBrowserCommand(browser, command);
       }
       break;
