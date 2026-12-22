@@ -346,4 +346,21 @@ describe("rankResults intelligent routing", () => {
       }
     }
   });
+
+  it("ranks Page Zoom Settings #1 for 'page zoom' or 'global zoom'", () => {
+    for (const q of ["page zoom", "global zoom", "zoom settings"]) {
+      const res = rankResults({
+        query: q,
+        tabs: SAMPLE_TABS,
+        bookmarks: SAMPLE_BOOKMARKS,
+        history: SAMPLE_HISTORY,
+        siteSearches: SAMPLE_SITE_SEARCHES,
+        nowMs: NOW,
+      });
+      assert.equal(res[0]?.kind, "command");
+      if (res[0]?.kind === "command") {
+        assert.equal(res[0].command.id, "page-zoom-settings");
+      }
+    }
+  });
 });

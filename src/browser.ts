@@ -519,7 +519,7 @@ function run(argv) {
 export function openUrlInBrowser(
   browser: ChromiumBrowser,
   url: string,
-  options: { currentTab?: boolean; incognito?: boolean } = {},
+  options: { currentTab?: boolean; incognito?: boolean; reuseExisting?: boolean } = {},
 ): void {
   if (!isAllowedBrowserUrl(url)) {
     return;
@@ -530,6 +530,7 @@ function run(argv) {
   const url = argv[1];
   const currentTab = argv[2] === "1";
   const incognito = argv[3] === "1";
+  const reuseExisting = argv[4] === "1";
   const app = Application(appName);
   app.activate();
 
@@ -546,6 +547,21 @@ function run(argv) {
   }
 
   const fw = app.windows[0];
+
+  if (reuseExisting) {
+    try {
+      const targetNorm = url.toLowerCase().replace(/\\/+$/, "");
+      const urls = fw.tabs.url();
+      for (let i = 0; i < urls.length; i++) {
+        const u = String(urls[i] || "").toLowerCase().replace(/\\/+$/, "");
+        if (u === targetNorm) {
+          fw.activeTabIndex = i + 1;
+          return;
+        }
+      }
+    } catch (e) {}
+  }
+
   if (currentTab) {
     fw.activeTab().url = url;
   } else {
@@ -560,13 +576,14 @@ function run(argv) {
     url,
     options.currentTab ? "1" : "0",
     options.incognito ? "1" : "0",
+    options.reuseExisting ? "1" : "0",
   ]);
 }
 
 export function executeBrowserCommand(browser: ChromiumBrowser, command: BrowserCommand): string {
   if (command.kind === "chrome-url" && command.chromePath) {
     const scheme = browser.scheme || "chrome";
-    openUrlInBrowser(browser, `${scheme}://${command.chromePath}`);
+    openUrlInBrowser(browser, `${scheme}://${command.chromePath}`, { reuseExisting: true });
     return "";
   }
 
