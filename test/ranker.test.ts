@@ -363,4 +363,25 @@ describe("rankResults intelligent routing", () => {
       }
     }
   });
+
+  it("ranks recently used commands first among tied matches (e.g. 'zoom' after Page Zoom Settings)", () => {
+    const res = rankResults({
+      query: "zoom",
+      tabs: SAMPLE_TABS,
+      bookmarks: SAMPLE_BOOKMARKS,
+      history: SAMPLE_HISTORY,
+      siteSearches: SAMPLE_SITE_SEARCHES,
+      recentCommandIds: ["page-zoom-settings", "zoom-150"],
+      nowMs: NOW,
+    });
+    assert.equal(res[0]?.kind, "command");
+    if (res[0]?.kind === "command") {
+      assert.equal(res[0].command.id, "page-zoom-settings");
+      assert.equal(res[0].isRecent, true);
+    }
+    assert.equal(res[1]?.kind, "command");
+    if (res[1]?.kind === "command") {
+      assert.equal(res[1].command.id, "zoom-150");
+    }
+  });
 });

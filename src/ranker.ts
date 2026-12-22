@@ -352,7 +352,13 @@ export function rankResults(input: RankInput): RankedResult[] {
     }
   }
 
-  // 2. Browser Commands
+  // 2. Browser Commands (boosted by MRU recency so recently used commands float to the top)
+  const recentRankMap = new Map<string, number>();
+  const recentIds = input.recentCommandIds ?? [];
+  for (let i = 0; i < recentIds.length; i++) {
+    if (!recentRankMap.has(recentIds[i])) recentRankMap.set(recentIds[i], i);
+  }
+
   for (const cmd of commands) {
     const titleScore = matchFieldsPreparsed(qLower, tokens, [cmd.title]);
     let aliasScore = 0;
@@ -364,10 +370,13 @@ export function rankResults(input: RankInput): RankedResult[] {
     if (base >= 40) {
       // Exact or prefix alias match feels super crisp (e.g. "settings", "dup", "new win")
       const boost = aliasScore >= 85 || titleScore >= 85 ? 1.42 : 1.18;
+      const recentRank = recentRankMap.get(cmd.id);
+      const recencyBonus = recentRank !== undefined ? Math.max(4, 22 - recentRank * 3) : 0;
       results.push({
         kind: "command",
-        score: base * boost,
+        score: base * boost + recencyBonus,
         command: cmd,
+        isRecent: recentRank !== undefined && recentRank < 3,
       });
     }
   }

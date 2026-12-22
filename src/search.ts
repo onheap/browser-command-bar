@@ -52,7 +52,7 @@ function main(): void {
     const siteSearches = hasQuery
       ? readSiteSearchEngines(state.profileDir, cacheDir, state.browser.id)
       : [];
-    const recentCommandIds = hasQuery ? [] : readRecentCommandIds(cacheDir);
+    const recentCommandIds = readRecentCommandIds(cacheDir);
     const activeCommands = settings.enableMenuCommands
       ? COMMANDS
       : COMMANDS.filter((c) => c.kind !== "menu");
