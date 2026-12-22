@@ -115,6 +115,7 @@ async function main(): Promise<void> {
     try {
       const response = buildAlfredItems(ranked, browser, favicons, {
         openInCurrentTab: settings.openInCurrentTab,
+        rerunInterval: tombstones.length > 0 ? 0.1 : 0.35,
       });
       process.stdout.write(JSON.stringify(response));
     } finally {

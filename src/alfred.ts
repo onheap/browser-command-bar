@@ -104,6 +104,7 @@ function encodePayload(payload: ActionPayload): string {
 export interface BuildAlfredOptions {
   openInCurrentTab?: boolean;
   nowMs?: number;
+  rerunInterval?: number;
 }
 
 export function buildAlfredItems(
@@ -293,9 +294,10 @@ export function buildAlfredItems(
   });
 
   const hasOpenTabs = results.some((r) => r.kind === "tab");
+  const rerunInterval = options.rerunInterval ?? 0.35;
 
   return {
-    ...(hasOpenTabs ? { rerun: 0.1 } : {}),
+    ...(hasOpenTabs ? { rerun: rerunInterval } : {}),
     skipknowledge: true,
     items,
   };

@@ -245,7 +245,31 @@ describe("Chrome data helpers", () => {
     assert.equal(response.items[0]?.quicklookurl, undefined);
     assert.equal(response.items[1]?.title, "github.com/onheap");
     assert.equal(response.items[1]?.quicklookurl, "https://github.com/onheap");
-    assert.equal(response.rerun, 0.1);
+    assert.equal(response.rerun, 0.35);
+
+    const fast = buildAlfredItems(
+      [
+        {
+          kind: "tab",
+          score: 90,
+          isBookmarked: false,
+          tab: {
+            windowId: 1,
+            windowIndex: 1,
+            tabId: 11,
+            tabIndex: 2,
+            title: "GitHub",
+            url: "https://github.com/onheap",
+            isActive: false,
+            isFrontWindow: true,
+          },
+        },
+      ],
+      BROWSERS[0],
+      null,
+      { rerunInterval: 0.1 },
+    );
+    assert.equal(fast.rerun, 0.1);
   });
 
   it("extracts and sanitizes site search engines from WAL-mode Web Data SQLite without leaking temp DBs", () => {
