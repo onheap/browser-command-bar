@@ -7,6 +7,7 @@ import {
   computeFrecency,
   normalizeUrl,
   parseDirectUrl,
+  parseQueryScope,
   rankResults,
 } from "../src/ranker.ts";
 
@@ -451,5 +452,56 @@ describe("rankResults intelligent routing", () => {
         assert.equal(res[0].command.id, "toggle-sidebar");
       }
     }
+  });
+
+  it("supports quick scope filters (@t, @b, @h, @c) and ignores unrecognized @tokens", () => {
+    assert.deepEqual(parseQueryScope("@t github"), { scope: "tabs", term: "github" });
+    assert.deepEqual(parseQueryScope("@bm rust"), { scope: "bookmarks", term: "rust" });
+    assert.deepEqual(parseQueryScope("@h"), { scope: "history", term: "" });
+    assert.deepEqual(parseQueryScope("@cmd zoom"), { scope: "commands", term: "zoom" });
+    assert.deepEqual(parseQueryScope("@openai"), { scope: "all", term: "@openai" });
+
+    // Empty scoped queries return only that source
+    const allTabs = rankResults({
+      query: "@t",
+      tabs: SAMPLE_TABS,
+      bookmarks: SAMPLE_BOOKMARKS,
+      history: SAMPLE_HISTORY,
+      siteSearches: SAMPLE_SITE_SEARCHES,
+      nowMs: NOW,
+    });
+    assert.equal(allTabs.length, 2);
+    assert.ok(allTabs.every((r) => r.kind === "tab"));
+
+    const onlyBookmarks = rankResults({
+      query: "@b rust",
+      tabs: SAMPLE_TABS,
+      bookmarks: SAMPLE_BOOKMARKS,
+      history: SAMPLE_HISTORY,
+      siteSearches: SAMPLE_SITE_SEARCHES,
+      nowMs: NOW,
+    });
+    assert.equal(onlyBookmarks.length, 1);
+    assert.equal(onlyBookmarks[0]?.kind, "bookmark");
+
+    const onlyHistory = rankResults({
+      query: "@h typescript",
+      tabs: SAMPLE_TABS,
+      bookmarks: SAMPLE_BOOKMARKS,
+      history: SAMPLE_HISTORY,
+      siteSearches: SAMPLE_SITE_SEARCHES,
+      nowMs: NOW,
+    });
+    assert.ok(onlyHistory.length > 0 && onlyHistory.every((r) => r.kind === "history"));
+
+    const onlyCommands = rankResults({
+      query: "@c zoom",
+      tabs: SAMPLE_TABS,
+      bookmarks: SAMPLE_BOOKMARKS,
+      history: SAMPLE_HISTORY,
+      siteSearches: SAMPLE_SITE_SEARCHES,
+      nowMs: NOW,
+    });
+    assert.ok(onlyCommands.length > 0 && onlyCommands.every((r) => r.kind === "command"));
   });
 });

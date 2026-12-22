@@ -754,6 +754,25 @@ Modifier Keys:
 			<key>config</key>
 			<dict>
 				<key>default</key>
+				<true/>
+				<key>required</key>
+				<false/>
+				<key>text</key>
+				<string>Strip tracking parameters (utm_*, fbclid, gclid, si, etc.) when copying URLs</string>
+			</dict>
+			<key>description</key>
+			<string>Automatically cleans tracking query parameters on Cmd+Shift+C, Cmd+Enter, and Copy URL commands.</string>
+			<key>label</key>
+			<string>Clean Copied URLs</string>
+			<key>type</key>
+			<string>checkbox</string>
+			<key>variable</key>
+			<string>strip_tracking_params</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
 				<string>1200</string>
 				<key>placeholder</key>
 				<string>1200</string>
@@ -796,7 +815,7 @@ Modifier Keys:
 	<key>variablesdontexport</key>
 	<array/>
 	<key>version</key>
-	<string>1.4.1</string>
+	<string>1.5.0</string>
 	<key>webaddress</key>
 	<string>https://github.com/onheap/browser-command-bar</string>
 </dict>

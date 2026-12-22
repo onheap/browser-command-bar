@@ -65,6 +65,49 @@ export interface RankInput {
   limit?: number;
 }
 
+export type SearchScope = "all" | "tabs" | "bookmarks" | "history" | "commands";
+
+export interface ParsedQueryScope {
+  scope: SearchScope;
+  term: string;
+}
+
+const SCOPE_ALIASES: Record<string, Exclude<SearchScope, "all">> = {
+  "@t": "tabs",
+  "@tab": "tabs",
+  "@tabs": "tabs",
+  "@b": "bookmarks",
+  "@bm": "bookmarks",
+  "@bookmark": "bookmarks",
+  "@bookmarks": "bookmarks",
+  "@h": "history",
+  "@hist": "history",
+  "@history": "history",
+  "@c": "commands",
+  "@cmd": "commands",
+  "@command": "commands",
+  "@commands": "commands",
+};
+
+/**
+ * Parses optional quick scope prefixes (@t/@tabs, @b/@bookmarks, @h/@history, @c/@commands).
+ * Unrecognized @tokens (e.g. "@openai") pass through untouched as normal search queries.
+ */
+export function parseQueryScope(rawQuery: string): ParsedQueryScope {
+  const trimmed = rawQuery.trim();
+  if (!trimmed.startsWith("@")) {
+    return { scope: "all", term: trimmed };
+  }
+  const spaceIdx = trimmed.indexOf(" ");
+  const head = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
+  const scope = SCOPE_ALIASES[head];
+  if (!scope) {
+    return { scope: "all", term: trimmed };
+  }
+  const term = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
+  return { scope, term };
+}
+
 const KNOWN_SCHEMES = /^(https?|chrome|brave|about):\/\//i;
 const LOCALHOST_RE = /^(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/i;
 const BARE_DOMAIN_RE = /^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?(\/[^\s]*)?$/i;
@@ -244,12 +287,107 @@ function buildOpenTabBookmarkSet(
 }
 
 export function rankResults(input: RankInput): RankedResult[] {
-  const query = input.query.trim();
+  const { scope, term: query } = parseQueryScope(input.query);
   const commands = input.commands ?? COMMANDS;
   const nowMs = input.nowMs ?? Date.now();
   const limit = input.limit ?? 20;
 
-  const bookmarkedUrls = buildOpenTabBookmarkSet(input.tabs, input.bookmarks);
+  const bookmarkedUrls =
+    scope === "all" || scope === "tabs"
+      ? buildOpenTabBookmarkSet(input.tabs, input.bookmarks)
+      : new Set<string>();
+
+  // Empty scoped query: "@t", "@b", "@h", or "@c" lists that source directly
+  if (scope !== "all" && !query) {
+    const results: RankedResult[] = [];
+    let score = 300;
+
+    if (scope === "commands") {
+      const commandById = new Map(commands.map((c) => [c.id, c]));
+      const added = new Set<string>();
+      for (const id of input.recentCommandIds ?? []) {
+        const cmd = commandById.get(id);
+        if (cmd && !added.has(cmd.id)) {
+          added.add(cmd.id);
+          results.push({ kind: "command", score: score--, command: cmd, isRecent: true });
+        }
+      }
+      for (const cmd of commands) {
+        if (!added.has(cmd.id)) {
+          added.add(cmd.id);
+          results.push({ kind: "command", score: score--, command: cmd });
+        }
+      }
+      return results.slice(0, limit);
+    }
+
+    if (scope === "tabs") {
+      const activeFrontTab = input.tabs.find((t) => t.isFrontWindow && t.isActive);
+      const activeTabIdx = activeFrontTab?.tabIndex ?? 1;
+      const orderedTabs = [...input.tabs].sort((a, b) => {
+        const aCurrent = a.isFrontWindow && a.isActive ? 1 : 0;
+        const bCurrent = b.isFrontWindow && b.isActive ? 1 : 0;
+        if (aCurrent !== bCurrent) return aCurrent - bCurrent;
+        if (a.isFrontWindow !== b.isFrontWindow) return a.isFrontWindow ? -1 : 1;
+        if (a.isFrontWindow) {
+          return Math.abs(a.tabIndex - activeTabIdx) - Math.abs(b.tabIndex - activeTabIdx);
+        }
+        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+        return a.windowIndex - b.windowIndex || a.tabIndex - b.tabIndex;
+      });
+      for (const tab of orderedTabs.slice(0, limit)) {
+        results.push({
+          kind: "tab",
+          score: score--,
+          tab,
+          isBookmarked: bookmarkedUrls.has(normalizeUrl(tab.url)),
+        });
+      }
+      return results;
+    }
+
+    if (scope === "bookmarks") {
+      const historyByUrl = new Map<string, HistoryEntry>();
+      for (const entry of input.history) {
+        const norm = normalizeUrl(entry.url);
+        if (!historyByUrl.has(norm)) historyByUrl.set(norm, entry);
+      }
+      const rankedBookmarks = input.bookmarks
+        .map((bm, idx) => {
+          const hist = historyByUrl.get(normalizeUrl(bm.url));
+          const frecency = hist
+            ? computeFrecency(hist.visitCount, hist.typedCount, hist.lastVisitMs, nowMs)
+            : 0;
+          return { bm, idx, frecency };
+        })
+        .sort((a, b) => b.frecency - a.frecency || a.idx - b.idx);
+
+      for (const item of rankedBookmarks.slice(0, limit)) {
+        results.push({ kind: "bookmark", score: score--, bookmark: item.bm });
+      }
+      return results;
+    }
+
+    // scope === "history"
+    const seen = new Set<string>();
+    const rankedHistory = input.history
+      .map((h) => ({
+        entry: h,
+        norm: normalizeUrl(h.url),
+        frecency: computeFrecency(h.visitCount, h.typedCount, h.lastVisitMs, nowMs),
+      }))
+      .filter((item) => {
+        if (seen.has(item.norm)) return false;
+        seen.add(item.norm);
+        return true;
+      })
+      .sort((a, b) => b.frecency - a.frecency);
+
+    for (const item of rankedHistory.slice(0, limit)) {
+      results.push({ kind: "history", score: score--, history: item.entry });
+    }
+    return results;
+  }
 
   // Empty query (Arc-style): top 2 recent/quick commands, other open tabs, then top frequent sites
   if (!query) {
@@ -348,157 +486,175 @@ export function rankResults(input: RankInput): RankedResult[] {
   const seenUrls = new Set<string>();
 
   // 1. Site Search intent: "<keyword> <terms>" (e.g. "yt lofi", "gh alfred")
-  const spaceIdx = query.indexOf(" ");
-  if (spaceIdx > 0) {
-    const kw = query.slice(0, spaceIdx).toLowerCase();
-    const terms = query.slice(spaceIdx + 1).trim();
-    if (terms) {
-      const engine = input.siteSearches.find((e) => e.keyword.toLowerCase() === kw);
-      if (engine) {
-        results.push({
-          kind: "site-search",
-          score: 165,
-          engine,
-          searchTerms: terms,
-          url: buildSiteSearchUrl(engine, terms),
-        });
+  if (scope === "all") {
+    const spaceIdx = query.indexOf(" ");
+    if (spaceIdx > 0) {
+      const kw = query.slice(0, spaceIdx).toLowerCase();
+      const terms = query.slice(spaceIdx + 1).trim();
+      if (terms) {
+        const engine = input.siteSearches.find((e) => e.keyword.toLowerCase() === kw);
+        if (engine) {
+          results.push({
+            kind: "site-search",
+            score: 165,
+            engine,
+            searchTerms: terms,
+            url: buildSiteSearchUrl(engine, terms),
+          });
+        }
       }
-    }
-  } else {
-    // Keyword hint for Tab-to-search (e.g. typing "yt" or "gh")
-    for (const engine of input.siteSearches) {
-      if (engine.keyword.toLowerCase() === qLower) {
-        results.push({
-          kind: "site-search",
-          score: 72,
-          engine,
-          searchTerms: "",
-          url: buildSiteSearchUrl(engine, ""),
-        });
+    } else {
+      // Keyword hint for Tab-to-search (e.g. typing "yt" or "gh")
+      for (const engine of input.siteSearches) {
+        if (engine.keyword.toLowerCase() === qLower) {
+          results.push({
+            kind: "site-search",
+            score: 72,
+            engine,
+            searchTerms: "",
+            url: buildSiteSearchUrl(engine, ""),
+          });
+        }
       }
     }
   }
 
   // 2. Browser Commands (boosted by MRU recency so recently used commands float to the top)
-  const recentRankMap = new Map<string, number>();
-  const recentIds = input.recentCommandIds ?? [];
-  for (let i = 0; i < recentIds.length; i++) {
-    if (!recentRankMap.has(recentIds[i])) recentRankMap.set(recentIds[i], i);
-  }
-
-  for (const cmd of commands) {
-    const titleScore = matchFieldsPreparsed(qLower, tokens, [cmd.title]);
-    let aliasScore = 0;
-    for (const alias of cmd.aliases) {
-      const s = matchFieldsPreparsed(qLower, tokens, [alias]);
-      if (s > aliasScore) aliasScore = s;
+  if (scope === "all" || scope === "commands") {
+    const recentRankMap = new Map<string, number>();
+    const recentIds = input.recentCommandIds ?? [];
+    for (let i = 0; i < recentIds.length; i++) {
+      if (!recentRankMap.has(recentIds[i])) recentRankMap.set(recentIds[i], i);
     }
-    const base = Math.max(titleScore, aliasScore);
-    if (base >= 40) {
-      // Exact or prefix alias match feels super crisp (e.g. "settings", "dup", "new win")
-      const boost = aliasScore >= 85 || titleScore >= 85 ? 1.42 : 1.18;
-      const recentRank = recentRankMap.get(cmd.id);
-      const recencyBonus = recentRank !== undefined ? Math.max(4, 22 - recentRank * 3) : 0;
-      results.push({
-        kind: "command",
-        score: base * boost + recencyBonus,
-        command: cmd,
-        isRecent: recentRank !== undefined && recentRank < 3,
-      });
+
+    for (const cmd of commands) {
+      const titleScore = matchFieldsPreparsed(qLower, tokens, [cmd.title]);
+      let aliasScore = 0;
+      for (const alias of cmd.aliases) {
+        const s = matchFieldsPreparsed(qLower, tokens, [alias]);
+        if (s > aliasScore) aliasScore = s;
+      }
+      const base = Math.max(titleScore, aliasScore);
+      if (base >= 40) {
+        // Exact or prefix alias match feels super crisp (e.g. "settings", "dup", "new win")
+        const boost = aliasScore >= 85 || titleScore >= 85 ? 1.42 : 1.18;
+        const recentRank = recentRankMap.get(cmd.id);
+        const recencyBonus = recentRank !== undefined ? Math.max(4, 22 - recentRank * 3) : 0;
+        results.push({
+          kind: "command",
+          score: base * boost + recencyBonus,
+          command: cmd,
+          isRecent: recentRank !== undefined && recentRank < 3,
+        });
+      }
     }
   }
 
   // Parse history URLs once for tab/bookmark frecency enrichment and history matching
   const parsedHistory: Array<{ entry: HistoryEntry; parts: UrlParts }> = [];
   const historyByUrl = new Map<string, HistoryEntry>();
-  for (const entry of input.history) {
-    const parts = parseUrlParts(entry.url);
-    parsedHistory.push({ entry, parts });
-    if (!historyByUrl.has(parts.normalized)) {
-      historyByUrl.set(parts.normalized, entry);
+  if (scope !== "commands") {
+    for (const entry of input.history) {
+      const parts = parseUrlParts(entry.url);
+      parsedHistory.push({ entry, parts });
+      if (!historyByUrl.has(parts.normalized)) {
+        historyByUrl.set(parts.normalized, entry);
+      }
     }
   }
 
   // 3. Open Tabs (highest priority among URL sources — Arc's anti-duplication rule)
-  for (const tab of input.tabs) {
-    const parts = parseUrlParts(tab.url);
-    const match = matchFieldsPreparsed(qLower, tokens, [
-      { text: tab.title, allowWordFuzzy: true },
-      { text: parts.host, allowWordFuzzy: false },
-      { text: parts.cleanUrl, allowWordFuzzy: false },
-    ]);
-    if (match >= 36) {
-      seenUrls.add(parts.normalized);
-      const frontBonus = tab.isFrontWindow ? 6 : 0;
-      const hist = historyByUrl.get(parts.normalized);
-      const frecency = hist
-        ? computeFrecency(hist.visitCount, hist.typedCount, hist.lastVisitMs, nowMs) * 0.25
-        : 0;
-      results.push({
-        kind: "tab",
-        score: match * 1.3 + frontBonus + frecency,
-        tab,
-        isBookmarked: bookmarkedUrls.has(parts.normalized),
-      });
+  if (scope === "all" || scope === "tabs") {
+    for (const tab of input.tabs) {
+      const parts = parseUrlParts(tab.url);
+      const match = matchFieldsPreparsed(qLower, tokens, [
+        { text: tab.title, allowWordFuzzy: true },
+        { text: parts.host, allowWordFuzzy: false },
+        { text: parts.cleanUrl, allowWordFuzzy: false },
+      ]);
+      if (match >= 36) {
+        seenUrls.add(parts.normalized);
+        const frontBonus = tab.isFrontWindow ? 6 : 0;
+        const hist = historyByUrl.get(parts.normalized);
+        const frecency = hist
+          ? computeFrecency(hist.visitCount, hist.typedCount, hist.lastVisitMs, nowMs) * 0.25
+          : 0;
+        results.push({
+          kind: "tab",
+          score: match * 1.3 + frontBonus + frecency,
+          tab,
+          isBookmarked: bookmarkedUrls.has(parts.normalized),
+        });
+      }
     }
   }
 
   // 4. Direct URL navigation intent
-  const directUrl = parseDirectUrl(query);
-  if (directUrl) {
-    const normDirect = normalizeUrl(directUrl);
-    results.push({
-      kind: "direct-url",
-      score: seenUrls.has(normDirect) ? 115 : 148,
-      url: directUrl,
-      displayUrl: directUrl.replace(/^https?:\/\//i, ""),
-    });
+  if (scope === "all") {
+    const directUrl = parseDirectUrl(query);
+    if (directUrl) {
+      const normDirect = normalizeUrl(directUrl);
+      results.push({
+        kind: "direct-url",
+        score: seenUrls.has(normDirect) ? 115 : 148,
+        url: directUrl,
+        displayUrl: directUrl.replace(/^https?:\/\//i, ""),
+      });
+    }
   }
 
   // 5. Bookmarks (deduplicated against open tabs)
-  for (const bm of input.bookmarks) {
-    const parts = parseUrlParts(bm.url);
-    if (seenUrls.has(parts.normalized)) continue;
-    const match = matchFieldsPreparsed(qLower, tokens, [
-      { text: bm.title, allowWordFuzzy: true },
-      { text: parts.host, allowWordFuzzy: false },
-      { text: parts.cleanUrl, allowWordFuzzy: false },
-      { text: bm.folder, allowWordFuzzy: false },
-    ]);
-    if (match >= 38) {
-      seenUrls.add(parts.normalized);
-      const hist = historyByUrl.get(parts.normalized);
-      const frecency = hist
-        ? computeFrecency(hist.visitCount, hist.typedCount, hist.lastVisitMs, nowMs) * 0.45
-        : 0;
-      results.push({
-        kind: "bookmark",
-        score: match * 1.08 + frecency,
-        bookmark: bm,
-      });
+  if (scope === "all" || scope === "bookmarks") {
+    for (const bm of input.bookmarks) {
+      const parts = parseUrlParts(bm.url);
+      if (seenUrls.has(parts.normalized)) continue;
+      const match = matchFieldsPreparsed(qLower, tokens, [
+        { text: bm.title, allowWordFuzzy: true },
+        { text: parts.host, allowWordFuzzy: false },
+        { text: parts.cleanUrl, allowWordFuzzy: false },
+        { text: bm.folder, allowWordFuzzy: false },
+      ]);
+      if (match >= 38) {
+        seenUrls.add(parts.normalized);
+        const hist = historyByUrl.get(parts.normalized);
+        const frecency = hist
+          ? computeFrecency(hist.visitCount, hist.typedCount, hist.lastVisitMs, nowMs) * 0.45
+          : 0;
+        results.push({
+          kind: "bookmark",
+          score: match * 1.08 + frecency,
+          bookmark: bm,
+        });
+      }
     }
   }
 
   // 6. Browsing History (deduplicated against tabs & bookmarks)
-  for (const { entry: h, parts } of parsedHistory) {
-    if (seenUrls.has(parts.normalized)) continue;
-    const match = matchFieldsPreparsed(qLower, tokens, [
-      { text: h.title, allowWordFuzzy: true },
-      { text: parts.host, allowWordFuzzy: false },
-      { text: parts.cleanUrl, allowWordFuzzy: false },
-    ]);
-    if (match >= 40) {
-      seenUrls.add(parts.normalized);
-      const frecency = computeFrecency(h.visitCount, h.typedCount, h.lastVisitMs, nowMs);
-      results.push({
-        kind: "history",
-        score: match * 0.92 + frecency,
-        history: h,
-      });
+  if (scope === "all" || scope === "history") {
+    for (const { entry: h, parts } of parsedHistory) {
+      if (seenUrls.has(parts.normalized)) continue;
+      const match = matchFieldsPreparsed(qLower, tokens, [
+        { text: h.title, allowWordFuzzy: true },
+        { text: parts.host, allowWordFuzzy: false },
+        { text: parts.cleanUrl, allowWordFuzzy: false },
+      ]);
+      if (match >= 40) {
+        seenUrls.add(parts.normalized);
+        const frecency = computeFrecency(h.visitCount, h.typedCount, h.lastVisitMs, nowMs);
+        results.push({
+          kind: "history",
+          score: match * 0.92 + frecency,
+          history: h,
+        });
+      }
     }
   }
 
   results.sort((a, b) => b.score - a.score);
+
+  if (scope !== "all") {
+    return results.slice(0, limit);
+  }
 
   const trimmed = results.slice(0, Math.max(1, limit - 1));
 

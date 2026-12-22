@@ -1,6 +1,8 @@
 import { findCommandById } from "../config/commands.ts";
+import { loadWorkflowSettings } from "../config/settings.ts";
 import type { ActionPayload } from "./alfred.ts";
 import {
+  cleanTrackingParams,
   closeTabById,
   copyCurrentTabUrl,
   copyToClipboard,
@@ -22,10 +24,12 @@ function main(): void {
   const raw = process.argv[2];
   if (!raw) return;
 
+  const settings = loadWorkflowSettings();
+
   if (raw === "--copy-current-url") {
     const browser = detectFocusedBrowser();
     if (!browser) return;
-    const url = copyCurrentTabUrl(browser, false);
+    const url = copyCurrentTabUrl(browser, false, settings.stripTrackingParams);
     if (url) {
       process.stdout.write(url);
     }
@@ -41,7 +45,12 @@ function main(): void {
   }
 
   if (payload.type === "copy-text") {
-    const cleanText = typeof payload.text === "string" ? sanitizeUrlText(payload.text) : "";
+    const cleanText =
+      typeof payload.text === "string"
+        ? settings.stripTrackingParams
+          ? cleanTrackingParams(payload.text)
+          : sanitizeUrlText(payload.text)
+        : "";
     if (cleanText.length > 0) {
       copyToClipboard(cleanText);
       process.stdout.write(
@@ -75,7 +84,9 @@ function main(): void {
       if (command) {
         const cacheDir = getCacheDir();
         recordRecentCommandId(cacheDir, command.id);
-        copiedText = executeBrowserCommand(browser, command);
+        copiedText = executeBrowserCommand(browser, command, {
+          stripTrackingParams: settings.stripTrackingParams,
+        });
         invalidateCachedTabs(cacheDir, browser.id);
       }
       break;

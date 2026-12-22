@@ -37,6 +37,7 @@ export interface WorkflowSettings {
   openInCurrentTab: boolean;
   enableMenuCommands: boolean;
   showFavicons: boolean;
+  stripTrackingParams: boolean;
   historyLimit: number;
 }
 
@@ -66,6 +67,7 @@ export function loadWorkflowSettings(): WorkflowSettings {
     openInCurrentTab: (process.env.default_open_mode || "new_tab").trim() === "current_tab",
     enableMenuCommands: envBool("enable_menu_commands", true),
     showFavicons: envBool("show_favicons", true),
+    stripTrackingParams: envBool("strip_tracking_params", true),
     historyLimit: envInt("history_limit", 1200, 100, 5000),
   };
 }

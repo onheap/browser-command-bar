@@ -8,12 +8,13 @@ An Arc-inspired Command Bar for the **Chrome browser family** on macOS (Google C
 - **Fast Empty-Query View**: Opening the Command Bar with no input immediately shows your top 2 most-recent commands, other open tabs across windows, and your most frequent/recent sites.
 - **Browser Commands (Tier 1 & Tier 2)**:
   - **Settings & Internal Pages**: Open Settings, Page Zoom Settings (`chrome://settings/?search=page+zoom`), Clear Browsing Data, Extensions, History, Bookmarks Manager, Downloads, Password Manager, Experimental Flags, About/Updates.
-  - **Tabs & Windows**: New Tab, New Window (opens current tab in a new window), New Incognito Window, Duplicate Tab, Duplicate Window (duplicates current tab in a new window), Move Tab to Previous Window, Duplicate Tab to Previous Window, Close Tab, Close Other Tabs, Close Tabs to the Right, Close Window, Reload, Copy Current URL (`⇧⌘C`), Copy as Markdown Link.
+  - **Tabs & Windows**: New Tab, New Window (opens current tab in a new window), New Incognito Window, Duplicate Tab, Duplicate Window (duplicates current tab in a new window), Move Tab to Previous Window, Duplicate Tab to Previous Window, Close Tab, Close Other Tabs, Close Tabs to the Right, Close Window, Reload, Copy Clean URL (`⇧⌘C` — strips `utm_*`, `fbclid`, `gclid`, YouTube `si`, X `s`/`t`, and Google Search tracking params), Copy as Markdown Link.
   - **Menu & Sidebar Actions**: Toggle Vertical Sidebar (`⌥S` — collapses/expands Chrome's vertical tab sidebar like Arc), Pin/Unpin Tab, Mute/Unmute Site, Toggle Developer Tools, Reopen Closed Tab, Move Tab to New Window, Bookmark This Tab, Hard Reload, Zoom In/Out/150%/Reset (100%).
 - **Unified Intelligent Routing**:
   - Open tabs across **all windows** (prioritized to avoid duplicate tabs, with frecency tie-breaking)
   - Recently used commands boosted in both empty-query and filtered searches
   - Bookmarks (with folder breadcrumbs) & recent/frequent History (frecency ranked)
+  - **Quick Scope Filters**: Prefix queries with `@t` (`@tabs`), `@b` (`@bookmarks`), `@h` (`@history`), or `@c` (`@commands`) to narrow results immediately (and skip unused sources for faster lookup)
   - Direct URL detection (`github.com`, `localhost:3000`, `chrome://...`)
   - Site Search (`yt lofi`, `gh alfred`, `wiki emacs`, plus your Chrome custom search engines)
   - Arc-style Web Search placement in the top 1–3 results

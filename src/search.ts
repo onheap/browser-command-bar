@@ -18,7 +18,7 @@ import {
   writeCachedTabs,
 } from "./data.ts";
 import { FaviconResolver } from "./favicons.ts";
-import { rankResults } from "./ranker.ts";
+import { parseQueryScope, rankResults } from "./ranker.ts";
 
 const TAB_CACHE_TTL_MS = 1500;
 
@@ -28,11 +28,17 @@ async function main(): Promise<void> {
   try {
     const settings = loadWorkflowSettings();
     const cacheDir = getCacheDir();
-    const hasQuery = query.trim().length > 0;
+    const { scope, term } = parseQueryScope(query);
+    const hasQuery = term.length > 0;
+    const needTabs = scope === "all" || scope === "tabs";
+    const needBookmarks = scope === "all" || scope === "tabs" || scope === "bookmarks";
+    const needHistory = scope !== "commands";
+    const needSiteSearches = scope === "all" && hasQuery;
+    const needRecentCommands = scope === "all" || scope === "commands";
 
     // Fast path: when Alfred passes `focused_app` (every Meta+X trigger), reuse a
     // short-lived 1.5s tab snapshot while typing/rerunning (0ms JXA!), or fetch live tabs
-    // asynchronously in parallel with Bookmarks/History reads.
+    // asynchronously in parallel with Bookmarks/History reads. Skip JXA completely for @b/@h/@c!
     const direct = resolveDirectFocusedBrowser();
     let browser;
     let profileDir: string;
@@ -42,12 +48,16 @@ async function main(): Promise<void> {
     if (direct) {
       browser = direct.browser;
       profileDir = direct.profileDir;
-      const cachedTabs = readCachedTabs(cacheDir, browser.id, TAB_CACHE_TTL_MS);
-      if (cachedTabs) {
-        rawTabs = cachedTabs;
-      } else {
-        tabsPromise = fetchTabsForAppAsync(browser.appName);
+      if (!needTabs) {
         rawTabs = [];
+      } else {
+        const cachedTabs = readCachedTabs(cacheDir, browser.id, TAB_CACHE_TTL_MS);
+        if (cachedTabs) {
+          rawTabs = cachedTabs;
+        } else {
+          tabsPromise = fetchTabsForAppAsync(browser.appName);
+          rawTabs = [];
+        }
       }
     } else {
       const state = getFocusedBrowserState();
@@ -72,13 +82,17 @@ async function main(): Promise<void> {
       writeCachedTabs(cacheDir, browser.id, rawTabs);
     }
 
-    const tombstones = readClosedTabTombstones(cacheDir);
-    const bookmarks = readBookmarks(profileDir, cacheDir, browser.id);
+    const tombstones = needTabs ? readClosedTabTombstones(cacheDir) : [];
+    const bookmarks = needBookmarks ? readBookmarks(profileDir, cacheDir, browser.id) : [];
     // Always cache History at settings.historyLimit so empty-query <-> typed-query never thrashes the cache
-    const allHistory = readHistory(profileDir, cacheDir, browser.id, settings.historyLimit);
-    const history = hasQuery ? allHistory : allHistory.slice(0, 120);
-    const siteSearches = hasQuery ? readSiteSearchEngines(profileDir, cacheDir, browser.id) : [];
-    const recentCommandIds = readRecentCommandIds(cacheDir);
+    const allHistory = needHistory
+      ? readHistory(profileDir, cacheDir, browser.id, settings.historyLimit)
+      : [];
+    const history = hasQuery || scope === "history" ? allHistory : allHistory.slice(0, 120);
+    const siteSearches = needSiteSearches
+      ? readSiteSearchEngines(profileDir, cacheDir, browser.id)
+      : [];
+    const recentCommandIds = needRecentCommands ? readRecentCommandIds(cacheDir) : [];
 
     if (tabsPromise) {
       rawTabs = await tabsPromise;

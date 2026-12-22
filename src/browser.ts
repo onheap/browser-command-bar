@@ -65,6 +65,126 @@ export function sanitizeUrlText(url: string): string {
   return url.replace(BIDI_CONTROL_RE, "").replace(CONTROL_CHARS_RE, "");
 }
 
+const TRACKING_PARAM_EXACT = new Set([
+  "fbclid",
+  "gclid",
+  "gbraid",
+  "wbraid",
+  "dclid",
+  "msclkid",
+  "twclid",
+  "ttclid",
+  "li_fat_id",
+  "yclid",
+  "mc_cid",
+  "mc_eid",
+  "igshid",
+  "igsh",
+  "_hsenc",
+  "_hsmi",
+  "hsctatracking",
+  "mkt_tok",
+  "vero_id",
+  "oly_enc_id",
+  "oly_anon_id",
+  "rb_clickid",
+  "s_cid",
+  "spm",
+]);
+
+const TRACKING_PARAM_PREFIXES = ["utm_", "mtm_", "pk_", "hsa_"];
+
+const GOOGLE_SEARCH_TRACKING = new Set([
+  "rlz",
+  "oq",
+  "gs_lcrp",
+  "gs_lcp",
+  "sourceid",
+  "ie",
+  "ved",
+  "ei",
+  "uact",
+  "sclient",
+  "sca_esv",
+  "bih",
+  "biw",
+  "dpr",
+  "iflsig",
+  "aqs",
+]);
+
+const AMAZON_TRACKING_EXACT = new Set([
+  "ref",
+  "ref_",
+  "qid",
+  "sr",
+  "sprefix",
+  "crid",
+  "dib",
+  "dib_tag",
+  "tag",
+  "linkcode",
+  "camp",
+  "creative",
+]);
+
+/**
+ * Strips common analytics & click-tracking query parameters (utm_*, fbclid, gclid,
+ * YouTube si, X s/t, Google Search noise, Amazon tracking) while leaving clean URLs untouched.
+ */
+export function cleanTrackingParams(rawUrl: string): string {
+  const sanitized = sanitizeUrlText(rawUrl);
+  if (!sanitized.includes("?")) return sanitized;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(sanitized);
+  } catch {
+    return sanitized;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return sanitized;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  const isYouTube =
+    host === "youtube.com" ||
+    host === "youtu.be" ||
+    host === "m.youtube.com" ||
+    host === "music.youtube.com";
+  const isSpotify = host === "open.spotify.com";
+  const isTwitter = host === "x.com" || host === "twitter.com";
+  const isGoogleSearch =
+    /^google\.[a-z.]+$/.test(host) && parsed.pathname === "/search";
+  const isAmazon = /^amazon\.[a-z.]+$/.test(host);
+
+  const keysToDelete: string[] = [];
+  for (const key of parsed.searchParams.keys()) {
+    const lower = key.toLowerCase();
+    const isTracking =
+      TRACKING_PARAM_EXACT.has(lower) ||
+      TRACKING_PARAM_PREFIXES.some((p) => lower.startsWith(p)) ||
+      (isYouTube && (lower === "si" || lower === "pp" || lower === "feature")) ||
+      (isSpotify && lower === "si") ||
+      (isTwitter && (lower === "s" || lower === "t")) ||
+      (isGoogleSearch && GOOGLE_SEARCH_TRACKING.has(lower)) ||
+      (isAmazon &&
+        (AMAZON_TRACKING_EXACT.has(lower) ||
+          lower.startsWith("pf_rd_") ||
+          lower.startsWith("pd_rd_")));
+    if (isTracking) {
+      keysToDelete.push(key);
+    }
+  }
+
+  if (keysToDelete.length === 0) return sanitized;
+  for (const key of keysToDelete) {
+    parsed.searchParams.delete(key);
+  }
+  return parsed.toString();
+}
+
 export function formatMarkdownLink(title: string, url: string): string {
   const cleanUrl = sanitizeUrlText(url);
   const rawTitle = sanitizeDisplayText(title, 240) || sanitizeDisplayText(cleanUrl, 240);
@@ -451,7 +571,11 @@ function run() {
   return null;
 }
 
-export function copyCurrentTabUrl(browser: ChromiumBrowser, asMarkdown = false): string {
+export function copyCurrentTabUrl(
+  browser: ChromiumBrowser,
+  asMarkdown = false,
+  stripTracking = true,
+): string {
   const script = `
 function run(argv) {
   const app = Application(argv[0]);
@@ -470,15 +594,16 @@ function run(argv) {
   const info = JSON.parse(raw) as { title: string; url: string };
   if (!info.url) return "";
 
+  const finalUrl = stripTracking ? cleanTrackingParams(info.url) : sanitizeUrlText(info.url);
+
   if (asMarkdown) {
-    const md = formatMarkdownLink(info.title, info.url);
+    const md = formatMarkdownLink(info.title, finalUrl);
     copyToClipboard(md);
     return md;
   }
 
-  const cleanUrl = sanitizeUrlText(info.url);
-  copyToClipboard(cleanUrl);
-  return cleanUrl;
+  copyToClipboard(finalUrl);
+  return finalUrl;
 }
 
 const JXA_FIND_PROC_HELPER = `
@@ -693,7 +818,11 @@ function run(argv) {
   ]);
 }
 
-export function executeBrowserCommand(browser: ChromiumBrowser, command: BrowserCommand): string {
+export function executeBrowserCommand(
+  browser: ChromiumBrowser,
+  command: BrowserCommand,
+  options: { stripTrackingParams?: boolean } = {},
+): string {
   if (command.kind === "chrome-url" && command.chromePath) {
     const scheme = browser.scheme || "chrome";
     openUrlInBrowser(browser, `${scheme}://${command.chromePath}`, { reuseExisting: true });
@@ -701,7 +830,7 @@ export function executeBrowserCommand(browser: ChromiumBrowser, command: Browser
   }
 
   if (command.kind === "jxa" && command.jxaAction) {
-    return executeJxaAction(browser, command.jxaAction);
+    return executeJxaAction(browser, command.jxaAction, options);
   }
 
   if (command.kind === "menu") {
@@ -719,6 +848,7 @@ export function executeBrowserCommand(browser: ChromiumBrowser, command: Browser
 function executeJxaAction(
   browser: ChromiumBrowser,
   action: NonNullable<BrowserCommand["jxaAction"]>,
+  options: { stripTrackingParams?: boolean } = {},
 ): string {
   if (action === "move-tab-prev-window") {
     executeTransferTabToPreviousWindow(browser, { closeOriginal: true });
@@ -731,7 +861,11 @@ function executeJxaAction(
   }
 
   if (action === "copy-url" || action === "copy-markdown") {
-    return copyCurrentTabUrl(browser, action === "copy-markdown");
+    return copyCurrentTabUrl(
+      browser,
+      action === "copy-markdown",
+      options.stripTrackingParams ?? true,
+    );
   }
 
   if (action === "toggle-sidebar") {

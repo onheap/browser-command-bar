@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import { BROWSERS } from "../config/browsers.ts";
 import { buildAlfredItems } from "../src/alfred.ts";
 import {
+  cleanTrackingParams,
   formatMarkdownLink,
   isAllowedBrowserUrl,
   sanitizeDisplayText,
@@ -154,6 +155,41 @@ describe("Chrome data helpers", () => {
       "[Click \\[here\\] !\\[track\\](https://evil.test/x)](https://evil.test/a%28b%29%20%3Cc%3E)",
     );
     assert.equal(md.includes("\n"), false);
+  });
+
+  it("strips tracking parameters while preserving functional params and clean URLs", () => {
+    assert.equal(
+      cleanTrackingParams("https://example.com/post?id=42&utm_source=hn&utm_medium=web&fbclid=abc"),
+      "https://example.com/post?id=42",
+    );
+    assert.equal(
+      cleanTrackingParams("https://youtu.be/dQw4w9WgXcQ?si=track123&t=42"),
+      "https://youtu.be/dQw4w9WgXcQ?t=42",
+    );
+    assert.equal(
+      cleanTrackingParams("https://x.com/user/status/123?s=20&t=abc"),
+      "https://x.com/user/status/123",
+    );
+    assert.equal(
+      cleanTrackingParams(
+        "https://www.google.com/search?q=chrome+command+bar&rlz=1C5&ved=999&sca_esv=abc",
+      ),
+      "https://www.google.com/search?q=chrome+command+bar",
+    );
+    assert.equal(
+      cleanTrackingParams("https://www.amazon.com/dp/B000123?th=1&ref=sr_1_1&qid=12345&tag=aff"),
+      "https://www.amazon.com/dp/B000123?th=1",
+    );
+    // Clean URLs without tracking params are returned untouched (no re-encoding)
+    assert.equal(
+      cleanTrackingParams("https://example.com/search?q=a+b&page=2"),
+      "https://example.com/search?q=a+b&page=2",
+    );
+    // Non-HTTP schemes are untouched
+    assert.equal(
+      cleanTrackingParams("chrome://settings/?search=page+zoom"),
+      "chrome://settings/?search=page+zoom",
+    );
   });
 
   it("filters non-HTTP(S) schemes from Chrome History and leaves no persistent SQLite copies", () => {
