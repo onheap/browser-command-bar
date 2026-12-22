@@ -45,7 +45,13 @@ export function webkitTimestampToUnixMs(webkitMicros: number): number {
 function atomicCopyFile(src: string, dest: string): void {
   const tmp = `${dest}.${process.pid}.tmp`;
   try {
-    fs.copyFileSync(src, tmp);
+    // Use macOS APFS Copy-on-Write clone (sub-millisecond even for 100MB+ Chrome History/Favicons DBs),
+    // falling back to a full byte copy on non-APFS or cross-volume paths.
+    try {
+      fs.copyFileSync(src, tmp, fs.constants.COPYFILE_FICLONE);
+    } catch {
+      fs.copyFileSync(src, tmp);
+    }
     fs.chmodSync(tmp, 0o600);
     fs.renameSync(tmp, dest);
   } catch (err) {

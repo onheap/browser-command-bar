@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -62,6 +62,23 @@ function runJxa(script: string, args: string[] = []): string {
   }).trim();
 }
 
+function runJxaAsync(script: string, args: string[] = []): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "/usr/bin/osascript",
+      ["-l", "JavaScript", "-e", script, ...args],
+      { encoding: "utf8", timeout: 5000 },
+      (err, stdout) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve(stdout.trim());
+      },
+    );
+  });
+}
+
 function getLastBrowserId(): string | undefined {
   try {
     const file = path.join(getCacheDir(), "last-browser.txt");
@@ -105,13 +122,51 @@ export function getActiveProfileDirName(browser: ChromiumBrowser): string {
   }
 }
 
-function fetchTabsForApp(appName: string): OpenTab[] {
-  const script = `
+const FETCH_TABS_JXA = `
 function run(argv) {
   const tabs = [];
   try {
     const app = Application(argv[0]);
     const wins = app.windows();
+    if (wins.length === 0) return "[]";
+
+    // Fast bulk path: 6 Apple Events total regardless of how many windows are open
+    try {
+      const winIds = app.windows.id();
+      const winIndices = app.windows.index();
+      const activeIndices = app.windows.activeTabIndex();
+      const allTitles = app.windows.tabs.title();
+      const allUrls = app.windows.tabs.url();
+      let allTabIds = null;
+      try { allTabIds = app.windows.tabs.id(); } catch (e) {}
+
+      for (let wi = 0; wi < allUrls.length; wi++) {
+        const winId = Number(winIds[wi] || 0);
+        const winIndex = Number(winIndices[wi] || (wi + 1));
+        const activeIdx = Number(activeIndices[wi] || 1);
+        const titles = allTitles[wi] || [];
+        const urls = allUrls[wi] || [];
+        const tabIds = (allTabIds && allTabIds[wi]) ? allTabIds[wi] : [];
+        for (let ti = 0; ti < urls.length; ti++) {
+          const tabIndex = ti + 1;
+          tabs.push({
+            windowId: winId,
+            windowIndex: winIndex,
+            tabId: Number(tabIds[ti] || 0),
+            tabIndex: tabIndex,
+            title: String(titles[ti] || ""),
+            url: String(urls[ti] || ""),
+            isActive: tabIndex === activeIdx,
+            isFrontWindow: winIndex === 1
+          });
+        }
+      }
+      return JSON.stringify(tabs);
+    } catch (bulkErr) {
+      tabs.length = 0;
+    }
+
+    // Fallback per-window path
     for (let wi = 0; wi < wins.length; wi++) {
       const w = wins[wi];
       let winId = 0;
@@ -148,11 +203,44 @@ function run(argv) {
   return JSON.stringify(tabs);
 }
 `;
+
+export function fetchTabsForApp(appName: string): OpenTab[] {
   try {
-    return JSON.parse(runJxa(script, [appName])) as OpenTab[];
+    return JSON.parse(runJxa(FETCH_TABS_JXA, [appName])) as OpenTab[];
   } catch {
     return [];
   }
+}
+
+export async function fetchTabsForAppAsync(appName: string): Promise<OpenTab[]> {
+  try {
+    const out = await runJxaAsync(FETCH_TABS_JXA, [appName]);
+    return JSON.parse(out) as OpenTab[];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Resolves the focused browser immediately (0ms) when Alfred passes `focused_app`,
+ * allowing callers to fetch tabs asynchronously in parallel with Chrome SQLite/JSON reads.
+ */
+export function resolveDirectFocusedBrowser(): {
+  browser: ChromiumBrowser;
+  profileDirName: string;
+  profileDir: string;
+} | null {
+  const envFocusedBundle = (process.env.focused_app || "").trim();
+  if (!envFocusedBundle) return null;
+  const directBrowser = findBrowserByBundleId(envFocusedBundle);
+  if (!directBrowser) return null;
+  saveLastBrowserId(directBrowser.id);
+  const profileDirName = getActiveProfileDirName(directBrowser);
+  return {
+    browser: directBrowser,
+    profileDirName,
+    profileDir: path.join(getBrowserDataDir(directBrowser), profileDirName),
+  };
 }
 
 /**
