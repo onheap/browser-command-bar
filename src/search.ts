@@ -10,13 +10,17 @@ import {
 } from "./browser.ts";
 import {
   readBookmarks,
+  readCachedTabs,
   readClosedTabTombstones,
   readHistory,
   readRecentCommandIds,
   readSiteSearchEngines,
+  writeCachedTabs,
 } from "./data.ts";
 import { FaviconResolver } from "./favicons.ts";
 import { rankResults } from "./ranker.ts";
+
+const TAB_CACHE_TTL_MS = 1500;
 
 async function main(): Promise<void> {
   const query = process.argv.slice(2).join(" ");
@@ -26,8 +30,9 @@ async function main(): Promise<void> {
     const cacheDir = getCacheDir();
     const hasQuery = query.trim().length > 0;
 
-    // Fast path: when Alfred passes `focused_app` (every Meta+X trigger), kick off JXA
-    // tab fetching asynchronously so Bookmarks/History/SiteSearch reads run in parallel!
+    // Fast path: when Alfred passes `focused_app` (every Meta+X trigger), reuse a
+    // short-lived 1.5s tab snapshot while typing/rerunning (0ms JXA!), or fetch live tabs
+    // asynchronously in parallel with Bookmarks/History reads.
     const direct = resolveDirectFocusedBrowser();
     let browser;
     let profileDir: string;
@@ -37,8 +42,13 @@ async function main(): Promise<void> {
     if (direct) {
       browser = direct.browser;
       profileDir = direct.profileDir;
-      tabsPromise = fetchTabsForAppAsync(browser.appName);
-      rawTabs = [];
+      const cachedTabs = readCachedTabs(cacheDir, browser.id, TAB_CACHE_TTL_MS);
+      if (cachedTabs) {
+        rawTabs = cachedTabs;
+      } else {
+        tabsPromise = fetchTabsForAppAsync(browser.appName);
+        rawTabs = [];
+      }
     } else {
       const state = getFocusedBrowserState();
       if (!state) {
@@ -59,10 +69,11 @@ async function main(): Promise<void> {
       browser = state.browser;
       profileDir = state.profileDir;
       rawTabs = state.tabs;
+      writeCachedTabs(cacheDir, browser.id, rawTabs);
     }
 
     const tombstones = readClosedTabTombstones(cacheDir);
-    const bookmarks = readBookmarks(profileDir);
+    const bookmarks = readBookmarks(profileDir, cacheDir, browser.id);
     const history = readHistory(
       profileDir,
       cacheDir,
@@ -74,6 +85,7 @@ async function main(): Promise<void> {
 
     if (tabsPromise) {
       rawTabs = await tabsPromise;
+      writeCachedTabs(cacheDir, browser.id, rawTabs);
     }
 
     const liveTabs =

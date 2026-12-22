@@ -189,10 +189,42 @@ export function flattenBookmarksJson(data: ChromeBookmarksFile): BookmarkEntry[]
   return results;
 }
 
-export function readBookmarks(profileDir: string): BookmarkEntry[] {
+export function readBookmarks(
+  profileDir: string,
+  cacheDir?: string,
+  browserId?: string,
+): BookmarkEntry[] {
   try {
     const filePath = path.join(profileDir, "Bookmarks");
     if (!fs.existsSync(filePath)) return [];
+
+    if (cacheDir && browserId) {
+      const stamp = String(fs.statSync(filePath).mtimeMs);
+      const cachePath = path.join(cacheDir, `bookmarks-${browserId}.json`);
+      try {
+        if (fs.existsSync(cachePath)) {
+          const cached = JSON.parse(fs.readFileSync(cachePath, "utf8")) as {
+            stamp?: string;
+            entries?: BookmarkEntry[];
+          };
+          if (cached.stamp === stamp && Array.isArray(cached.entries)) {
+            return cached.entries.filter((e) => SAFE_BOOKMARK_SCHEME.test(e.url || ""));
+          }
+        }
+      } catch {
+        // rebuild cache
+      }
+
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as ChromeBookmarksFile;
+      const flattened = flattenBookmarksJson(parsed);
+      try {
+        atomicWritePrivateFile(cachePath, JSON.stringify({ stamp, entries: flattened }));
+      } catch {
+        // non-fatal
+      }
+      return flattened;
+    }
+
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as ChromeBookmarksFile;
     return flattenBookmarksJson(parsed);
   } catch {
@@ -206,13 +238,53 @@ export function readHistory(
   browserId: string,
   limit = 1200,
 ): HistoryEntry[] {
-  const srcPath = path.join(profileDir, "History");
-  const dbPath = ensureCachedSqliteCopy(srcPath, cacheDir, `${browserId}-history`);
-  if (!dbPath) return [];
+  // Clean up any legacy full History SQLite copies left on disk
+  const legacyDb = path.join(cacheDir, "dbs", `${browserId}-history.sqlite`);
+  removeSqliteWithSidecars(legacyDb);
 
+  const srcPath = path.join(profileDir, "History");
+  let stamp = "";
+  try {
+    if (!fs.existsSync(srcPath)) return [];
+    const st = fs.statSync(srcPath);
+    const walPath = `${srcPath}-wal`;
+    const walMtime = fs.existsSync(walPath) ? fs.statSync(walPath).mtimeMs : 0;
+    stamp = `${st.mtimeMs}:${walMtime}:${limit}`;
+  } catch {
+    return [];
+  }
+
+  // Fast path: serve minimal pre-extracted JSON cache (0600) when History mtime hasn't changed
+  const jsonCachePath = path.join(cacheDir, `history-${browserId}.json`);
+  try {
+    if (fs.existsSync(jsonCachePath)) {
+      const cached = JSON.parse(fs.readFileSync(jsonCachePath, "utf8")) as {
+        stamp?: string;
+        entries?: HistoryEntry[];
+      };
+      if (cached.stamp === stamp && Array.isArray(cached.entries)) {
+        return cached.entries;
+      }
+    }
+  } catch {
+    // rebuild cache
+  }
+
+  // Extract from a short-lived APFS clone of History SQLite and delete the clone immediately
+  const dbDir = path.join(cacheDir, "dbs");
+  fs.mkdirSync(dbDir, { recursive: true, mode: 0o700 });
+  const tempDb = path.join(dbDir, `${browserId}-history-${process.pid}.tmp.sqlite`);
   let db: DatabaseSync | null = null;
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true });
+    atomicCopyFile(srcPath, tempDb);
+    for (const suffix of ["-wal", "-shm"]) {
+      const sideSrc = `${srcPath}${suffix}`;
+      if (fs.existsSync(sideSrc)) {
+        atomicCopyFile(sideSrc, `${tempDb}${suffix}`);
+      }
+    }
+
+    db = new DatabaseSync(tempDb, { readOnly: true });
     const stmt = db.prepare(`
       SELECT url, title, visit_count, typed_count, last_visit_time
       FROM urls
@@ -229,17 +301,25 @@ export function readHistory(
       last_visit_time: number;
     }>;
 
-    return rows.map((row) => ({
+    const entries: HistoryEntry[] = rows.map((row) => ({
       title: row.title || row.url,
       url: row.url,
       visitCount: Number(row.visit_count || 0),
       typedCount: Number(row.typed_count || 0),
       lastVisitMs: webkitTimestampToUnixMs(Number(row.last_visit_time || 0)),
     }));
+
+    try {
+      atomicWritePrivateFile(jsonCachePath, JSON.stringify({ stamp, entries }));
+    } catch {
+      // non-fatal
+    }
+    return entries;
   } catch {
     return [];
   } finally {
     db?.close();
+    removeSqliteWithSidecars(tempDb);
   }
 }
 
@@ -415,6 +495,66 @@ export function recordClosedTabTombstone(
     );
     active.push({ windowId, tabId, closedAt: nowMs });
     atomicWritePrivateFile(path.join(cacheDir, CLOSED_TABS_FILE), JSON.stringify(active));
+  } catch {
+    // non-fatal
+  }
+}
+
+export interface CachedTabEntry {
+  windowId: number;
+  windowIndex: number;
+  tabId?: number;
+  tabIndex: number;
+  title: string;
+  url: string;
+  isActive: boolean;
+  isFrontWindow: boolean;
+}
+
+export function readCachedTabs(
+  cacheDir: string,
+  browserId: string,
+  ttlMs = 1500,
+  nowMs = Date.now(),
+): CachedTabEntry[] | null {
+  try {
+    const file = path.join(cacheDir, `tabs-cache-${browserId}.json`);
+    if (!fs.existsSync(file)) return null;
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      savedAt?: number;
+      tabs?: CachedTabEntry[];
+    };
+    if (
+      typeof parsed.savedAt !== "number" ||
+      nowMs - parsed.savedAt > ttlMs ||
+      !Array.isArray(parsed.tabs)
+    ) {
+      return null;
+    }
+    return parsed.tabs;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedTabs(
+  cacheDir: string,
+  browserId: string,
+  tabs: readonly CachedTabEntry[],
+  nowMs = Date.now(),
+): void {
+  try {
+    const file = path.join(cacheDir, `tabs-cache-${browserId}.json`);
+    atomicWritePrivateFile(file, JSON.stringify({ savedAt: nowMs, tabs }));
+  } catch {
+    // non-fatal
+  }
+}
+
+export function invalidateCachedTabs(cacheDir: string, browserId: string): void {
+  try {
+    const file = path.join(cacheDir, `tabs-cache-${browserId}.json`);
+    if (fs.existsSync(file)) fs.unlinkSync(file);
   } catch {
     // non-fatal
   }

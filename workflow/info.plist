@@ -212,7 +212,7 @@
 				<string>if [ -x /opt/homebrew/bin/node ]; then NODE_BIN=/opt/homebrew/bin/node
 elif [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node
 else NODE_BIN=$(command -v node); fi
-"$NODE_BIN" --no-warnings src/search.ts "$1"</string>
+exec "$NODE_BIN" --no-warnings src/search.ts "$1"</string>
 				<key>scriptargtype</key>
 				<integer>1</integer>
 				<key>scriptfile</key>
@@ -244,7 +244,7 @@ else NODE_BIN=$(command -v node); fi
 				<string>if [ -x /opt/homebrew/bin/node ]; then NODE_BIN=/opt/homebrew/bin/node
 elif [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node
 else NODE_BIN=$(command -v node); fi
-"$NODE_BIN" --no-warnings src/action.ts "$1"</string>
+exec "$NODE_BIN" --no-warnings src/action.ts "$1"</string>
 				<key>scriptargtype</key>
 				<integer>1</integer>
 				<key>scriptfile</key>
@@ -310,7 +310,7 @@ else NODE_BIN=$(command -v node); fi
 				<string>if [ -x /opt/homebrew/bin/node ]; then NODE_BIN=/opt/homebrew/bin/node
 elif [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node
 else NODE_BIN=$(command -v node); fi
-"$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
+exec "$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
 				<key>scriptargtype</key>
 				<integer>1</integer>
 				<key>scriptfile</key>

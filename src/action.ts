@@ -11,7 +11,11 @@ import {
   resolveBrowserFromIdOrBundle,
   switchToTab,
 } from "./browser.ts";
-import { recordClosedTabTombstone, recordRecentCommandId } from "./data.ts";
+import {
+  invalidateCachedTabs,
+  recordClosedTabTombstone,
+  recordRecentCommandId,
+} from "./data.ts";
 
 function main(): void {
   const raw = process.argv[2];
@@ -65,14 +69,17 @@ function main(): void {
     case "command": {
       const command = findCommandById(payload.commandId);
       if (command) {
-        recordRecentCommandId(getCacheDir(), command.id);
+        const cacheDir = getCacheDir();
+        recordRecentCommandId(cacheDir, command.id);
         copiedText = executeBrowserCommand(browser, command);
+        invalidateCachedTabs(cacheDir, browser.id);
       }
       break;
     }
 
     case "switch-tab": {
       switchToTab(browser, payload.windowId, payload.tabIndex, payload.tabId ?? 0);
+      invalidateCachedTabs(getCacheDir(), browser.id);
       break;
     }
 
@@ -91,6 +98,7 @@ function main(): void {
         currentTab: payload.currentTab,
         incognito: payload.incognito,
       });
+      invalidateCachedTabs(getCacheDir(), browser.id);
       break;
     }
   }

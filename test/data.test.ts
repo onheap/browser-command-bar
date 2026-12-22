@@ -7,9 +7,11 @@ import { isAllowedBrowserUrl } from "../src/browser.ts";
 import {
   buildSiteSearchUrl,
   flattenBookmarksJson,
+  readCachedTabs,
   readRecentCommandIds,
   recordRecentCommandId,
   webkitTimestampToUnixMs,
+  writeCachedTabs,
 } from "../src/data.ts";
 
 describe("Chrome data helpers", () => {
@@ -95,5 +97,30 @@ describe("Chrome data helpers", () => {
     assert.equal(isAllowedBrowserUrl("javascript:alert(1)"), false);
     assert.equal(isAllowedBrowserUrl("data:text/html,hi"), false);
     assert.equal(isAllowedBrowserUrl("file:///etc/passwd"), false);
+  });
+
+  it("caches open tabs with 0600 permissions and respects TTL expiration", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ccb-tabs-test-"));
+    try {
+      const tabs = [
+        {
+          windowId: 1,
+          windowIndex: 1,
+          tabId: 42,
+          tabIndex: 1,
+          title: "GitHub",
+          url: "https://github.com",
+          isActive: true,
+          isFrontWindow: true,
+        },
+      ];
+      writeCachedTabs(tmp, "chrome", tabs, 1000);
+      assert.deepEqual(readCachedTabs(tmp, "chrome", 1500, 2000), tabs);
+      assert.equal(readCachedTabs(tmp, "chrome", 1500, 3000), null);
+      const mode = fs.statSync(path.join(tmp, "tabs-cache-chrome.json")).mode & 0o777;
+      assert.equal(mode, 0o600);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
