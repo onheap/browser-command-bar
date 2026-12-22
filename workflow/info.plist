@@ -474,7 +474,7 @@ exec "$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
 				<key>hotkey</key>
 				<integer>1</integer>
 				<key>hotmod</key>
-				<integer>1048576</integer>
+				<integer>524288</integer>
 				<key>hotstring</key>
 				<string>S</string>
 				<key>leftcursor</key>
@@ -502,35 +502,23 @@ exec "$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
 		<dict>
 			<key>config</key>
 			<dict>
-				<key>concurrently</key>
-				<false/>
-				<key>escaping</key>
-				<integer>102</integer>
-				<key>script</key>
-				<string>NODE_BIN=""
-case "$node_path" in "~/"*) node_path="$HOME/${node_path#~/}" ;; esac
-if [ -n "$node_path" ] &amp;&amp; [ -x "$node_path" ]; then NODE_BIN="$node_path"
-elif [ -x /opt/homebrew/bin/node ]; then NODE_BIN=/opt/homebrew/bin/node
-elif [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node
-elif [ -x "$HOME/.volta/bin/node" ]; then NODE_BIN="$HOME/.volta/bin/node"
-elif [ -x "$HOME/.local/share/mise/shims/node" ]; then NODE_BIN="$HOME/.local/share/mise/shims/node"
-elif [ -x "$HOME/.asdf/shims/node" ]; then NODE_BIN="$HOME/.asdf/shims/node"
-else NODE_BIN=$(command -v node || true); fi
-[ -n "$NODE_BIN" ] || exit 1
-exec "$NODE_BIN" --no-warnings src/action.ts --toggle-sidebar</string>
-				<key>scriptargtype</key>
+				<key>count</key>
 				<integer>1</integer>
-				<key>scriptfile</key>
-				<string></string>
-				<key>type</key>
-				<integer>0</integer>
+				<key>keychar</key>
+				<string>l</string>
+				<key>keycode</key>
+				<integer>37</integer>
+				<key>keymod</key>
+				<integer>1179648</integer>
+				<key>overridewithargument</key>
+				<false/>
 			</dict>
 			<key>type</key>
-			<string>alfred.workflow.action.script</string>
+			<string>alfred.workflow.output.dispatchkeycombo</string>
 			<key>uid</key>
 			<string>A1B2C3D4-1000-4000-8000-000000000011</string>
 			<key>version</key>
-			<integer>2</integer>
+			<integer>1</integer>
 		</dict>
 	</array>
 	<key>readme</key>
@@ -539,7 +527,7 @@ exec "$NODE_BIN" --no-warnings src/action.ts --toggle-sidebar</string>
 Setup:
 1. Double-click the top Hotkey node and press Option+X (Meta+X) to open the Command Bar.
 2. Double-click the middle Hotkey node and press Cmd+Shift+C to copy the current tab URL.
-3. Double-click the bottom Hotkey node and press Cmd+S to toggle Chrome's vertical sidebar.
+3. Double-click the bottom Hotkey node and press Option+S to toggle Chrome's vertical sidebar.
    All triggers are pre-scoped to Chrome browsers.
 4. Click "Configure Workflow..." in Alfred to customize your default search engine,
    open-in-new-tab behavior, favicons, history limit, global keyword, and optional Node.js Path.
@@ -623,7 +611,7 @@ Modifier Keys:
 		<key>A1B2C3D4-1000-4000-8000-000000000010</key>
 		<dict>
 			<key>note</key>
-			<string>Toggle Vertical Sidebar (Cmd+S)</string>
+			<string>Toggle Vertical Sidebar (Option+S)</string>
 			<key>xpos</key>
 			<integer>60</integer>
 			<key>ypos</key>

@@ -255,7 +255,7 @@ export const COMMANDS: readonly BrowserCommand[] = [
   {
     id: "toggle-sidebar",
     title: "Toggle Vertical Sidebar",
-    subtitle: "Collapse or expand the vertical tab sidebar (Cmd+S)",
+    subtitle: "Collapse or expand the vertical tab sidebar (Opt+S)",
     aliases: [
       "sidebar",
       "toggle sidebar",
