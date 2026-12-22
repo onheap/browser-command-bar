@@ -174,7 +174,7 @@
 				<key>leftcursor</key>
 				<false/>
 				<key>modsmode</key>
-				<integer>0</integer>
+				<integer>2</integer>
 				<key>relatedApps</key>
 				<array>
 					<string>com.google.Chrome</string>
@@ -309,7 +309,7 @@ exec "$NODE_BIN" --no-warnings src/action.ts "$1"</string>
 				<key>leftcursor</key>
 				<false/>
 				<key>modsmode</key>
-				<integer>0</integer>
+				<integer>2</integer>
 				<key>relatedApps</key>
 				<array>
 					<string>com.google.Chrome</string>
@@ -480,7 +480,7 @@ exec "$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
 				<key>leftcursor</key>
 				<false/>
 				<key>modsmode</key>
-				<integer>0</integer>
+				<integer>2</integer>
 				<key>relatedApps</key>
 				<array>
 					<string>com.google.Chrome</string>
