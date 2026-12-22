@@ -111,6 +111,7 @@ export function buildAlfredItems(
   const nowMs = options.nowMs ?? Date.now();
   const openInCurrentTab = options.openInCurrentTab ?? false;
   const query = options.query ?? "";
+  let tabSlot = 0;
 
   const items: AlfredItem[] = results.map((result) => {
     switch (result.kind) {
@@ -135,9 +136,11 @@ export function buildAlfredItems(
         const { tab, isBookmarked } = result;
         const badge = isBookmarked ? "● ★ Tab" : "● Tab";
         const winLabel = tab.isFrontWindow ? "Current Win" : `Win ${tab.windowIndex}`;
-        const stableTabKey = tab.tabId && tab.tabId > 0 ? String(tab.tabId) : tab.url;
+        // Slot-based UID (safe because skipknowledge: true) keeps Alfred's selection pinned
+        // to the same row when closing tabs via Opt+Enter, so the next tab slides under your cursor.
+        const slotUid = `tab-slot:${tabSlot++}`;
         return {
-          uid: `tab:${browser.id}:${tab.windowId}:${stableTabKey}`,
+          uid: slotUid,
           title: tab.title || shortUrl(tab.url),
           subtitle: `${badge} · ${winLabel} · ${shortUrl(tab.url)}`,
           arg: encodePayload({
