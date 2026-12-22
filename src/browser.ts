@@ -122,13 +122,12 @@ export function getActiveProfileDirName(browser: ChromiumBrowser): string {
   }
 }
 
-const FETCH_TABS_JXA = `
-function run(argv) {
+const JXA_EXTRACT_TABS_HELPER = `
+function extractTabs(app) {
   const tabs = [];
   try {
-    const app = Application(argv[0]);
     const wins = app.windows();
-    if (wins.length === 0) return "[]";
+    if (wins.length === 0) return tabs;
 
     // Fast bulk path: 6 Apple Events total regardless of how many windows are open
     try {
@@ -161,7 +160,7 @@ function run(argv) {
           });
         }
       }
-      return JSON.stringify(tabs);
+      return tabs;
     } catch (bulkErr) {
       tabs.length = 0;
     }
@@ -200,17 +199,20 @@ function run(argv) {
       }
     }
   } catch (e) {}
-  return JSON.stringify(tabs);
+  return tabs;
 }
 `;
 
-export function fetchTabsForApp(appName: string): OpenTab[] {
+const FETCH_TABS_JXA = `
+${JXA_EXTRACT_TABS_HELPER}
+function run(argv) {
   try {
-    return JSON.parse(runJxa(FETCH_TABS_JXA, [appName])) as OpenTab[];
-  } catch {
-    return [];
+    return JSON.stringify(extractTabs(Application(argv[0])));
+  } catch (e) {
+    return "[]";
   }
 }
+`;
 
 export async function fetchTabsForAppAsync(appName: string): Promise<OpenTab[]> {
   try {
@@ -246,23 +248,23 @@ export function resolveDirectFocusedBrowser(): {
 /**
  * Detects the currently focused Chromium browser and collects all of its open
  * tabs across all windows in a single JXA round trip.
- * Fast path: skips System Events completely when Alfred passes `focused_app`.
  */
 export function getFocusedBrowserState(): FocusedBrowserState | null {
-  const envFocusedBundle = (process.env.focused_app || "").trim();
-  if (envFocusedBundle) {
-    const directBrowser = findBrowserByBundleId(envFocusedBundle);
-    if (directBrowser) {
-      saveLastBrowserId(directBrowser.id);
-      const profileDirName = getActiveProfileDirName(directBrowser);
-      return {
-        browser: directBrowser,
-        isFocused: true,
-        profileDirName,
-        profileDir: path.join(getBrowserDataDir(directBrowser), profileDirName),
-        tabs: fetchTabsForApp(directBrowser.appName),
-      };
+  const direct = resolveDirectFocusedBrowser();
+  if (direct) {
+    let tabs: OpenTab[] = [];
+    try {
+      tabs = JSON.parse(runJxa(FETCH_TABS_JXA, [direct.browser.appName])) as OpenTab[];
+    } catch {
+      tabs = [];
     }
+    return {
+      browser: direct.browser,
+      isFocused: true,
+      profileDirName: direct.profileDirName,
+      profileDir: direct.profileDir,
+      tabs,
+    };
   }
 
   const known = BROWSERS.map((b) => ({
@@ -273,6 +275,7 @@ export function getFocusedBrowserState(): FocusedBrowserState | null {
   const lastId = getLastBrowserId() || "";
 
   const script = `
+${JXA_EXTRACT_TABS_HELPER}
 function run(argv) {
   const known = JSON.parse(argv[0]);
   const lastId = argv[1] || "";
@@ -290,7 +293,6 @@ function run(argv) {
   let isFocused = Boolean(target);
 
   if (!target) {
-    // Fallback: pick a running Chromium browser (preferring the last used one)
     const runningBundles = new Set();
     try {
       const procs = se.applicationProcesses();
@@ -317,48 +319,10 @@ function run(argv) {
     return JSON.stringify({ browserId: null, isFocused: false, tabs: [] });
   }
 
-  const tabs = [];
-  try {
-    const app = Application(target.appName);
-    const wins = app.windows();
-    for (let wi = 0; wi < wins.length; wi++) {
-      const w = wins[wi];
-      let winId = 0;
-      let winIndex = wi + 1;
-      let activeIdx = 1;
-      let tabIds = [];
-      let titles = [];
-      let urls = [];
-      try {
-        winId = Number(w.id());
-        winIndex = Number(w.index());
-        activeIdx = Number(w.activeTabIndex());
-        titles = w.tabs.title();
-        urls = w.tabs.url();
-        try { tabIds = w.tabs.id(); } catch (e) {}
-      } catch (e) {
-        continue;
-      }
-      for (let ti = 0; ti < urls.length; ti++) {
-        const tabIndex = ti + 1;
-        tabs.push({
-          windowId: winId,
-          windowIndex: winIndex,
-          tabId: Number(tabIds[ti] || 0),
-          tabIndex: tabIndex,
-          title: String(titles[ti] || ""),
-          url: String(urls[ti] || ""),
-          isActive: tabIndex === activeIdx,
-          isFrontWindow: winIndex === 1
-        });
-      }
-    }
-  } catch (e) {}
-
   return JSON.stringify({
     browserId: target.id,
     isFocused: isFocused,
-    tabs: tabs
+    tabs: extractTabs(Application(target.appName))
   });
 }
 `;

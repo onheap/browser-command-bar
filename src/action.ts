@@ -40,18 +40,20 @@ function main(): void {
   }
 
   if (payload.type === "copy-text") {
-    copyToClipboard(payload.text);
-    process.stdout.write(
-      JSON.stringify({
-        alfredworkflow: {
-          arg: payload.text,
-          variables: {
-            keep_open: "1",
-            copied_url: "1",
+    if (typeof payload.text === "string" && payload.text.length > 0) {
+      copyToClipboard(payload.text);
+      process.stdout.write(
+        JSON.stringify({
+          alfredworkflow: {
+            arg: payload.text,
+            variables: {
+              keep_open: "1",
+              copied_url: "1",
+            },
           },
-        },
-      }),
-    );
+        }),
+      );
+    }
     return;
   }
 

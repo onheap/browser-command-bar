@@ -428,18 +428,19 @@ exec "$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
 	<string>Chrome Command Bar (Arc-inspired) for Alfred 6
 
 Setup:
-1. Double-click the Hotkey node on the left and press Option+X (Meta+X).
-   It is already scoped to Chrome Stable, Canary, Dev, Beta, Chromium, and Brave.
-2. Click "Configure Workflow..." in Alfred 6 to customize your default search engine,
+1. Double-click the top Hotkey node and press Option+X (Meta+X) to open the Command Bar.
+2. Double-click the bottom Hotkey node and press Cmd+Shift+C to copy the current tab URL.
+   Both are pre-scoped to Chrome Stable, Canary, Dev, Beta, Chromium, and Brave.
+3. Click "Configure Workflow..." in Alfred 6 to customize your default search engine,
    open-in-new-tab behavior, favicons, history limit, and global keyword.
-3. When prompted on first use, allow Alfred under:
+4. When prompted on first use, allow Alfred under:
    - System Settings &gt; Privacy &amp; Security &gt; Automation (for Chrome control)
    - System Settings &gt; Privacy &amp; Security &gt; Accessibility (for Pin, Mute, DevTools, Zoom)
 
 Modifier Keys:
 - Enter: Switch to tab / Open URL / Run command
-- Cmd+Enter: Copy URL to clipboard
-- Opt+Enter: Close open tab / Open URL in Incognito window
+- Cmd+Enter: Copy URL (keeps Command Bar open + notification)
+- Opt+Enter: Close open tab (keeps open + notification) / Open URL in Incognito
 - Ctrl+Enter: Toggle open in current tab vs new tab
 - Shift / Cmd+Y: Quick Look URL preview</string>
 	<key>uidata</key>

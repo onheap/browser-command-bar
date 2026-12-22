@@ -40,7 +40,6 @@ export interface AlfredItem {
 export interface AlfredResponse {
   rerun?: number;
   skipknowledge?: boolean;
-  variables?: Record<string, string>;
   items: AlfredItem[];
 }
 
@@ -98,7 +97,6 @@ function encodePayload(payload: ActionPayload): string {
 
 export interface BuildAlfredOptions {
   openInCurrentTab?: boolean;
-  query?: string;
   nowMs?: number;
 }
 
@@ -110,7 +108,6 @@ export function buildAlfredItems(
 ): AlfredResponse {
   const nowMs = options.nowMs ?? Date.now();
   const openInCurrentTab = options.openInCurrentTab ?? false;
-  const query = options.query ?? "";
   let tabSlot = 0;
 
   const items: AlfredItem[] = results.map((result) => {
@@ -288,9 +285,6 @@ export function buildAlfredItems(
   return {
     ...(hasOpenTabs ? { rerun: 0.15 } : {}),
     skipknowledge: true,
-    variables: {
-      last_query: query,
-    },
     items,
   };
 }

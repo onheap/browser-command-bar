@@ -35,8 +35,6 @@ export interface BrowserCommand {
    * Chrome's ladder from 100%: +1=110%, +2=125%, +3=150%, +4=175%, +5=200%.
    */
   zoomSteps?: number;
-  /** Shown on empty query as a quick-access action */
-  featured?: boolean;
 }
 
 /**
@@ -52,7 +50,6 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "settings",
     kind: "chrome-url",
     chromePath: "settings",
-    featured: true,
   },
   {
     id: "clear-browsing-data",
@@ -136,7 +133,6 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "new-tab",
     kind: "jxa",
     jxaAction: "new-tab",
-    featured: true,
   },
   {
     id: "new-window",
@@ -146,7 +142,6 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "new-window",
     kind: "jxa",
     jxaAction: "new-window",
-    featured: true,
   },
   {
     id: "new-incognito",
@@ -156,7 +151,6 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "incognito",
     kind: "jxa",
     jxaAction: "new-incognito",
-    featured: true,
   },
   {
     id: "duplicate-tab",
@@ -166,7 +160,6 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "duplicate-tab",
     kind: "jxa",
     jxaAction: "duplicate-tab",
-    featured: true,
   },
   {
     id: "duplicate-tab-prev-window",
@@ -192,7 +185,6 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "duplicate-window",
     kind: "jxa",
     jxaAction: "duplicate-window",
-    featured: true,
   },
   {
     id: "copy-url",
@@ -202,7 +194,6 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "copy",
     kind: "jxa",
     jxaAction: "copy-url",
-    featured: true,
   },
   {
     id: "copy-markdown",
@@ -382,7 +373,6 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "zoom",
     kind: "chrome-url",
     chromePath: "settings/?search=page+zoom",
-    featured: true,
   },
   {
     id: "zoom-150",
@@ -392,7 +382,6 @@ export const COMMANDS: readonly BrowserCommand[] = [
     icon: "zoom",
     kind: "menu",
     zoomSteps: 3,
-    featured: true,
   },
   {
     id: "zoom-reset",

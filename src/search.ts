@@ -74,12 +74,9 @@ async function main(): Promise<void> {
 
     const tombstones = readClosedTabTombstones(cacheDir);
     const bookmarks = readBookmarks(profileDir, cacheDir, browser.id);
-    const history = readHistory(
-      profileDir,
-      cacheDir,
-      browser.id,
-      hasQuery ? settings.historyLimit : Math.min(120, settings.historyLimit),
-    );
+    // Always cache History at settings.historyLimit so empty-query <-> typed-query never thrashes the cache
+    const allHistory = readHistory(profileDir, cacheDir, browser.id, settings.historyLimit);
+    const history = hasQuery ? allHistory : allHistory.slice(0, 120);
     const siteSearches = hasQuery ? readSiteSearchEngines(profileDir, cacheDir, browser.id) : [];
     const recentCommandIds = readRecentCommandIds(cacheDir);
 
@@ -118,7 +115,6 @@ async function main(): Promise<void> {
     try {
       const response = buildAlfredItems(ranked, browser, favicons, {
         openInCurrentTab: settings.openInCurrentTab,
-        query,
       });
       process.stdout.write(JSON.stringify(response));
     } finally {

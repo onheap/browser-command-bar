@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { OpenTab } from "./browser.ts";
 
 export interface BookmarkEntry {
   title: string;
@@ -24,6 +25,11 @@ export interface SiteSearchEngine {
   urlTemplate: string;
 }
 
+export interface TempSqliteHandle {
+  db: DatabaseSync;
+  close: () => void;
+}
+
 interface ChromeBookmarkNode {
   type?: string;
   name?: string;
@@ -36,6 +42,7 @@ interface ChromeBookmarksFile {
 }
 
 const WEBKIT_EPOCH_OFFSET_SEC = 11644473600;
+const SAFE_BOOKMARK_SCHEME = /^(https?|chrome|brave):\/\//i;
 
 export function webkitTimestampToUnixMs(webkitMicros: number): number {
   if (!webkitMicros || webkitMicros <= 0) return 0;
@@ -45,7 +52,7 @@ export function webkitTimestampToUnixMs(webkitMicros: number): number {
 function atomicCopyFile(src: string, dest: string): void {
   const tmp = `${dest}.${process.pid}.tmp`;
   try {
-    // Use macOS APFS Copy-on-Write clone (sub-millisecond even for 100MB+ Chrome History/Favicons DBs),
+    // Use macOS APFS Copy-on-Write clone (sub-millisecond even for 100MB+ Chrome DBs),
     // falling back to a full byte copy on non-APFS or cross-volume paths.
     try {
       fs.copyFileSync(src, tmp, fs.constants.COPYFILE_FICLONE);
@@ -80,7 +87,7 @@ function atomicWritePrivateFile(dest: string, content: string): void {
   }
 }
 
-function removeSqliteWithSidecars(dbPath: string): void {
+export function removeSqliteWithSidecars(dbPath: string): void {
   for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`, `${dbPath}.mtime`]) {
     try {
       if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -90,67 +97,66 @@ function removeSqliteWithSidecars(dbPath: string): void {
   }
 }
 
-/**
- * Safely copies a Chrome SQLite database (plus any -wal/-shm sidecars) into
- * the workflow cache directory atomically with 0600 permissions, only when mtime changed.
- */
-export function ensureCachedSqliteCopy(
-  srcPath: string,
-  cacheDir: string,
-  cacheKey: string,
-): string | null {
-  let srcStat: fs.Stats;
-  let walMtime = 0;
+function getSqliteStamp(srcPath: string): string | null {
   try {
     if (!fs.existsSync(srcPath)) return null;
-    srcStat = fs.statSync(srcPath);
+    const st = fs.statSync(srcPath);
     const walPath = `${srcPath}-wal`;
-    if (fs.existsSync(walPath)) {
-      walMtime = fs.statSync(walPath).mtimeMs;
-    }
+    const walMtime = fs.existsSync(walPath) ? fs.statSync(walPath).mtimeMs : 0;
+    return `${st.mtimeMs}:${walMtime}`;
   } catch {
     return null;
   }
+}
+
+/**
+ * Clones a Chrome SQLite DB (plus any -wal/-shm sidecars) to a short-lived 0600
+ * temp file using APFS Copy-on-Write, opens it read-only, and deletes all temp files on close().
+ */
+export function openTempSqliteClone(
+  srcPath: string,
+  cacheDir: string,
+  label: string,
+): TempSqliteHandle | null {
+  if (!fs.existsSync(srcPath)) return null;
 
   const dbDir = path.join(cacheDir, "dbs");
   fs.mkdirSync(dbDir, { recursive: true, mode: 0o700 });
-  try {
-    fs.chmodSync(dbDir, 0o700);
-  } catch {
-    // non-fatal
-  }
+  const tempDb = path.join(dbDir, `${label}-${process.pid}.tmp.sqlite`);
 
-  const destPath = path.join(dbDir, `${cacheKey}.sqlite`);
-  const stampPath = `${destPath}.mtime`;
-  const stamp = `${srcStat.mtimeMs}:${walMtime}`;
-
+  let db: DatabaseSync | null = null;
   try {
-    if (fs.existsSync(destPath) && fs.readFileSync(stampPath, "utf8") === stamp) {
-      return destPath;
-    }
-  } catch {
-    // refresh copy
-  }
-
-  try {
-    atomicCopyFile(srcPath, destPath);
+    atomicCopyFile(srcPath, tempDb);
     for (const suffix of ["-wal", "-shm"]) {
       const sideSrc = `${srcPath}${suffix}`;
-      const sideDest = `${destPath}${suffix}`;
       if (fs.existsSync(sideSrc)) {
-        atomicCopyFile(sideSrc, sideDest);
-      } else if (fs.existsSync(sideDest)) {
-        fs.unlinkSync(sideDest);
+        atomicCopyFile(sideSrc, `${tempDb}${suffix}`);
       }
     }
-    atomicWritePrivateFile(stampPath, stamp);
-    return destPath;
+    db = new DatabaseSync(tempDb, { readOnly: true });
+    let closed = false;
+    return {
+      db,
+      close() {
+        if (closed) return;
+        closed = true;
+        try {
+          db?.close();
+        } finally {
+          removeSqliteWithSidecars(tempDb);
+        }
+      },
+    };
   } catch {
-    return fs.existsSync(destPath) ? destPath : null;
+    try {
+      db?.close();
+    } catch {
+      // ignore
+    }
+    removeSqliteWithSidecars(tempDb);
+    return null;
   }
 }
-
-const SAFE_BOOKMARK_SCHEME = /^(https?|chrome|brave):\/\//i;
 
 /**
  * Flattens Chrome's Bookmarks JSON tree into a list of entries with folder breadcrumbs,
@@ -238,21 +244,10 @@ export function readHistory(
   browserId: string,
   limit = 1200,
 ): HistoryEntry[] {
-  // Clean up any legacy full History SQLite copies left on disk
-  const legacyDb = path.join(cacheDir, "dbs", `${browserId}-history.sqlite`);
-  removeSqliteWithSidecars(legacyDb);
-
   const srcPath = path.join(profileDir, "History");
-  let stamp = "";
-  try {
-    if (!fs.existsSync(srcPath)) return [];
-    const st = fs.statSync(srcPath);
-    const walPath = `${srcPath}-wal`;
-    const walMtime = fs.existsSync(walPath) ? fs.statSync(walPath).mtimeMs : 0;
-    stamp = `${st.mtimeMs}:${walMtime}:${limit}`;
-  } catch {
-    return [];
-  }
+  const baseStamp = getSqliteStamp(srcPath);
+  if (!baseStamp) return [];
+  const stamp = `${baseStamp}:${limit}`;
 
   // Fast path: serve minimal pre-extracted JSON cache (0600) when History mtime hasn't changed
   const jsonCachePath = path.join(cacheDir, `history-${browserId}.json`);
@@ -270,30 +265,23 @@ export function readHistory(
     // rebuild cache
   }
 
-  // Extract from a short-lived APFS clone of History SQLite and delete the clone immediately
-  const dbDir = path.join(cacheDir, "dbs");
-  fs.mkdirSync(dbDir, { recursive: true, mode: 0o700 });
-  const tempDb = path.join(dbDir, `${browserId}-history-${process.pid}.tmp.sqlite`);
-  let db: DatabaseSync | null = null;
-  try {
-    atomicCopyFile(srcPath, tempDb);
-    for (const suffix of ["-wal", "-shm"]) {
-      const sideSrc = `${srcPath}${suffix}`;
-      if (fs.existsSync(sideSrc)) {
-        atomicCopyFile(sideSrc, `${tempDb}${suffix}`);
-      }
-    }
+  // Clean up any legacy persistent History SQLite copy only on cache rebuild
+  removeSqliteWithSidecars(path.join(cacheDir, "dbs", `${browserId}-history.sqlite`));
 
-    db = new DatabaseSync(tempDb, { readOnly: true });
-    const stmt = db.prepare(`
-      SELECT url, title, visit_count, typed_count, last_visit_time
-      FROM urls
-      WHERE hidden = 0
-        AND url NOT LIKE 'chrome-extension://%'
-      ORDER BY last_visit_time DESC
-      LIMIT ?
-    `);
-    const rows = stmt.all(limit) as Array<{
+  const handle = openTempSqliteClone(srcPath, cacheDir, `${browserId}-history`);
+  if (!handle) return [];
+
+  try {
+    const rows = handle.db
+      .prepare(`
+        SELECT url, title, visit_count, typed_count, last_visit_time
+        FROM urls
+        WHERE hidden = 0
+          AND url NOT LIKE 'chrome-extension://%'
+        ORDER BY last_visit_time DESC
+        LIMIT ?
+      `)
+      .all(limit) as Array<{
       url: string;
       title: string;
       visit_count: number;
@@ -318,8 +306,7 @@ export function readHistory(
   } catch {
     return [];
   } finally {
-    db?.close();
-    removeSqliteWithSidecars(tempDb);
+    handle.close();
   }
 }
 
@@ -341,21 +328,9 @@ export function readSiteSearchEngines(
     byKeyword.set(engine.keyword.toLowerCase(), engine);
   }
 
-  // Clean up any legacy full Web Data SQLite copies (which contain autofill/token tables)
-  const legacyDb = path.join(cacheDir, "dbs", `${browserId}-webdata.sqlite`);
-  removeSqliteWithSidecars(legacyDb);
-
   const srcPath = path.join(profileDir, "Web Data");
-  let stamp = "";
-  try {
-    if (!fs.existsSync(srcPath)) return Array.from(byKeyword.values());
-    const st = fs.statSync(srcPath);
-    const walPath = `${srcPath}-wal`;
-    const walMtime = fs.existsSync(walPath) ? fs.statSync(walPath).mtimeMs : 0;
-    stamp = `${st.mtimeMs}:${walMtime}`;
-  } catch {
-    return Array.from(byKeyword.values());
-  }
+  const stamp = getSqliteStamp(srcPath);
+  if (!stamp) return Array.from(byKeyword.values());
 
   // Cache only the minimal extracted search engine JSON (never persist full Web Data SQLite)
   const jsonCachePath = path.join(cacheDir, `site-searches-${browserId}.json`);
@@ -378,23 +353,14 @@ export function readSiteSearchEngines(
     // refresh extracted cache
   }
 
-  const dbDir = path.join(cacheDir, "dbs");
-  fs.mkdirSync(dbDir, { recursive: true, mode: 0o700 });
-  const tempDb = path.join(dbDir, `${browserId}-webdata-${process.pid}.tmp.sqlite`);
-  let db: DatabaseSync | null = null;
-  const extracted: SiteSearchEngine[] = [];
+  // Clean up any legacy persistent Web Data SQLite copy only on cache rebuild
+  removeSqliteWithSidecars(path.join(cacheDir, "dbs", `${browserId}-webdata.sqlite`));
+
+  const handle = openTempSqliteClone(srcPath, cacheDir, `${browserId}-webdata`);
+  if (!handle) return Array.from(byKeyword.values());
 
   try {
-    atomicCopyFile(srcPath, tempDb);
-    for (const suffix of ["-wal", "-shm"]) {
-      const sideSrc = `${srcPath}${suffix}`;
-      if (fs.existsSync(sideSrc)) {
-        atomicCopyFile(sideSrc, `${tempDb}${suffix}`);
-      }
-    }
-
-    db = new DatabaseSync(tempDb, { readOnly: true });
-    const rows = db
+    const rows = handle.db
       .prepare(`
         SELECT short_name, keyword, url
         FROM keywords
@@ -403,6 +369,7 @@ export function readSiteSearchEngines(
       `)
       .all() as Array<{ short_name: string; keyword: string; url: string }>;
 
+    const extracted: SiteSearchEngine[] = [];
     for (const row of rows) {
       const kw = (row.keyword || "").trim().toLowerCase();
       if (!kw || kw.startsWith("@")) continue;
@@ -420,8 +387,7 @@ export function readSiteSearchEngines(
   } catch {
     // fallback to defaults
   } finally {
-    db?.close();
-    removeSqliteWithSidecars(tempDb);
+    handle.close();
   }
 
   return Array.from(byKeyword.values());
@@ -448,8 +414,7 @@ export function recordRecentCommandId(cacheDir: string, commandId: string, maxIt
   try {
     const existing = readRecentCommandIds(cacheDir).filter((id) => id !== commandId);
     const updated = [commandId, ...existing].slice(0, maxItems);
-    const file = path.join(cacheDir, RECENT_COMMANDS_FILE);
-    atomicWritePrivateFile(file, JSON.stringify(updated));
+    atomicWritePrivateFile(path.join(cacheDir, RECENT_COMMANDS_FILE), JSON.stringify(updated));
   } catch {
     // non-fatal
   }
@@ -500,29 +465,18 @@ export function recordClosedTabTombstone(
   }
 }
 
-export interface CachedTabEntry {
-  windowId: number;
-  windowIndex: number;
-  tabId?: number;
-  tabIndex: number;
-  title: string;
-  url: string;
-  isActive: boolean;
-  isFrontWindow: boolean;
-}
-
 export function readCachedTabs(
   cacheDir: string,
   browserId: string,
   ttlMs = 1500,
   nowMs = Date.now(),
-): CachedTabEntry[] | null {
+): OpenTab[] | null {
   try {
     const file = path.join(cacheDir, `tabs-cache-${browserId}.json`);
     if (!fs.existsSync(file)) return null;
     const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as {
       savedAt?: number;
-      tabs?: CachedTabEntry[];
+      tabs?: OpenTab[];
     };
     if (
       typeof parsed.savedAt !== "number" ||
@@ -540,7 +494,7 @@ export function readCachedTabs(
 export function writeCachedTabs(
   cacheDir: string,
   browserId: string,
-  tabs: readonly CachedTabEntry[],
+  tabs: readonly OpenTab[],
   nowMs = Date.now(),
 ): void {
   try {

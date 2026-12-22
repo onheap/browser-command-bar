@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { ensureCachedSqliteCopy } from "./data.ts";
+import type { StatementSync } from "node:sqlite";
+import {
+  openTempSqliteClone,
+  removeSqliteWithSidecars,
+  type TempSqliteHandle,
+} from "./data.ts";
 
 const MAX_FAVICON_BYTES = 256 * 1024;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -18,7 +22,8 @@ function isValidPngBlob(blob: Uint8Array): boolean {
 
 /**
  * Extracts and caches real website PNG favicons from Chrome's local Favicons
- * SQLite database. Lazily copies and opens the SQLite DB only on disk cache misses.
+ * SQLite database. Lazily APFS-clones Favicons only on PNG disk-cache misses
+ * and deletes the temp SQLite clone immediately on close().
  */
 export class FaviconResolver {
   private readonly faviconsDir: string;
@@ -26,7 +31,7 @@ export class FaviconResolver {
   private readonly srcPath: string;
   private readonly cacheDir: string;
   private readonly browserId: string;
-  private db: DatabaseSync | null = null;
+  private handle: TempSqliteHandle | null = null;
   private dbInitAttempted = false;
   private exactStmt: StatementSync | null = null;
   private originStmt: StatementSync | null = null;
@@ -83,8 +88,8 @@ export class FaviconResolver {
   close(): void {
     this.exactStmt = null;
     this.originStmt = null;
-    this.db?.close();
-    this.db = null;
+    this.handle?.close();
+    this.handle = null;
   }
 
   private ensureStatements(): boolean {
@@ -93,16 +98,14 @@ export class FaviconResolver {
     }
     this.dbInitAttempted = true;
 
-    const dbPath = ensureCachedSqliteCopy(
-      this.srcPath,
-      this.cacheDir,
-      `${this.browserId}-favicons`,
-    );
-    if (!dbPath) return false;
+    // Clean up any legacy persistent Favicons SQLite copy on first miss
+    removeSqliteWithSidecars(path.join(this.cacheDir, "dbs", `${this.browserId}-favicons.sqlite`));
+
+    this.handle = openTempSqliteClone(this.srcPath, this.cacheDir, `${this.browserId}-favicons`);
+    if (!this.handle) return false;
 
     try {
-      this.db = new DatabaseSync(dbPath, { readOnly: true });
-      this.exactStmt = this.db.prepare(`
+      this.exactStmt = this.handle.db.prepare(`
         SELECT b.image_data
         FROM icon_mapping im
         JOIN favicon_bitmaps b ON im.icon_id = b.icon_id
@@ -111,7 +114,7 @@ export class FaviconResolver {
         ORDER BY b.width DESC
         LIMIT 1
       `);
-      this.originStmt = this.db.prepare(`
+      this.originStmt = this.handle.db.prepare(`
         SELECT b.image_data
         FROM icon_mapping im
         JOIN favicon_bitmaps b ON im.icon_id = b.icon_id
