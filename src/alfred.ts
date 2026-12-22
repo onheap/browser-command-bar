@@ -39,6 +39,7 @@ export interface AlfredItem {
 
 export interface AlfredResponse {
   skipknowledge?: boolean;
+  variables?: Record<string, string>;
   items: AlfredItem[];
 }
 
@@ -96,6 +97,7 @@ function encodePayload(payload: ActionPayload): string {
 
 export interface BuildAlfredOptions {
   openInCurrentTab?: boolean;
+  query?: string;
   nowMs?: number;
 }
 
@@ -107,6 +109,7 @@ export function buildAlfredItems(
 ): AlfredResponse {
   const nowMs = options.nowMs ?? Date.now();
   const openInCurrentTab = options.openInCurrentTab ?? false;
+  const query = options.query ?? "";
 
   const items: AlfredItem[] = results.map((result) => {
     switch (result.kind) {
@@ -275,6 +278,9 @@ export function buildAlfredItems(
 
   return {
     skipknowledge: true,
+    variables: {
+      last_query: query,
+    },
     items,
   };
 }

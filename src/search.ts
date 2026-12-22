@@ -68,6 +68,7 @@ function main(): void {
     try {
       const response = buildAlfredItems(ranked, state.browser, favicons, {
         openInCurrentTab: settings.openInCurrentTab,
+        query,
       });
       process.stdout.write(JSON.stringify(response));
     } finally {

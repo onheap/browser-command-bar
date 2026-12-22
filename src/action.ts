@@ -46,6 +46,8 @@ function main(): void {
     process.exit(1);
   }
 
+  let keepOpen = false;
+
   switch (payload.type) {
     case "command": {
       const command = findCommandById(payload.commandId);
@@ -63,6 +65,7 @@ function main(): void {
 
     case "close-tab": {
       closeTabById(browser, payload.windowId, payload.tabIndex);
+      keepOpen = true;
       break;
     }
 
@@ -74,6 +77,19 @@ function main(): void {
       break;
     }
   }
+
+  // Signal Alfred's Conditional node whether to keep the Command Bar open & refreshed
+  const lastQuery = process.env.last_query || "";
+  process.stdout.write(
+    JSON.stringify({
+      alfredworkflow: {
+        arg: keepOpen ? lastQuery : "",
+        variables: {
+          keep_open: keepOpen ? "1" : "0",
+        },
+      },
+    }),
+  );
 }
 
 main();

@@ -46,7 +46,7 @@ npm run install:alfred
 | :--- | :--- | :--- |
 | `Enter` | Switch to tab (brings window to front) | Open in new tab |
 | `⌘ + Enter` | Copy URL to clipboard | Copy URL to clipboard |
-| `⌥ + Enter` | Close tab | Open in Incognito window |
+| `⌥ + Enter` | Close tab (keeps Command Bar open & refreshed) | Open in Incognito window |
 | `⌃ + Enter` | — | Open in current tab |
 | `⇧ + Enter` | Open duplicate in new tab | — |
 | `⇧` / `⌘Y` | Quick Look URL preview | Quick Look URL preview |
