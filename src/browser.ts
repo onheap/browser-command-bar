@@ -227,6 +227,67 @@ export function copyToClipboard(text: string): void {
   execFileSync("/usr/bin/pbcopy", [], { input: text, encoding: "utf8" });
 }
 
+/**
+ * Fast focused-browser lookup without enumerating all tabs.
+ * Checks Alfred's `focused_app` env var first (0ms), then falls back to System Events.
+ */
+export function detectFocusedBrowser(): ChromiumBrowser | null {
+  const envFocused = (process.env.focused_app || "").trim();
+  if (envFocused) {
+    const matched = findBrowserByBundleId(envFocused);
+    if (matched) return matched;
+  }
+
+  const script = `
+function run() {
+  try {
+    const se = Application("System Events");
+    const procs = se.applicationProcesses.whose({ frontmost: true })();
+    if (procs.length > 0) return String(procs[0].bundleIdentifier() || "");
+  } catch (e) {}
+  return "";
+}
+`;
+  try {
+    const bid = runJxa(script);
+    const matched = bid ? findBrowserByBundleId(bid) : undefined;
+    if (matched) return matched;
+  } catch {
+    // fall through
+  }
+
+  const lastId = getLastBrowserId();
+  if (lastId) {
+    const prev = findBrowserById(lastId);
+    if (prev) return prev;
+  }
+  return null;
+}
+
+export function copyCurrentTabUrl(browser: ChromiumBrowser, asMarkdown = false): string {
+  const script = `
+function run(argv) {
+  const app = Application(argv[0]);
+  if (app.windows.length === 0) return JSON.stringify({ title: "", url: "" });
+  const tab = app.windows[0].activeTab();
+  return JSON.stringify({ title: String(tab.title() || ""), url: String(tab.url() || "") });
+}
+`;
+  const raw = runJxa(script, [browser.appName]);
+  const info = JSON.parse(raw) as { title: string; url: string };
+  if (!info.url) return "";
+
+  if (asMarkdown) {
+    const safeTitle = (info.title || info.url).replace(/[\[\]]/g, "\\$&");
+    const md = `[${safeTitle}](${info.url})`;
+    copyToClipboard(md);
+    return md;
+  }
+
+  copyToClipboard(info.url);
+  return info.url;
+}
+
 const JXA_FIND_PROC_HELPER = `
 function findProcess(se, bundleId, appName) {
   try {
@@ -382,23 +443,7 @@ function executeJxaAction(
   }
 
   if (action === "copy-url" || action === "copy-markdown") {
-    const script = `
-function run(argv) {
-  const app = Application(argv[0]);
-  if (app.windows.length === 0) return JSON.stringify({ title: "", url: "" });
-  const tab = app.windows[0].activeTab();
-  return JSON.stringify({ title: String(tab.title() || ""), url: String(tab.url() || "") });
-}
-`;
-    const raw = runJxa(script, [browser.appName]);
-    const info = JSON.parse(raw) as { title: string; url: string };
-    if (!info.url) return;
-    if (action === "copy-markdown") {
-      const safeTitle = (info.title || info.url).replace(/[\[\]]/g, "\\$&");
-      copyToClipboard(`[${safeTitle}](${info.url})`);
-    } else {
-      copyToClipboard(info.url);
-    }
+    copyCurrentTabUrl(browser, action === "copy-markdown");
     return;
   }
 

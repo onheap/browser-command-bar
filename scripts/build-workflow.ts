@@ -29,7 +29,7 @@ function copyDir(src: string, dest: string): void {
 function renderSyncedPlist(rawPlist: string, version: string): string {
   const bundleXml = BROWSERS.map((b) => `\t\t\t\t\t<string>${b.bundleId}</string>`).join("\n");
   let synced = rawPlist.replace(
-    /(<key>relatedApps<\/key>\s*<array>)[\s\S]*?(<\/array>)/,
+    /(<key>relatedApps<\/key>\s*<array>)[\s\S]*?(<\/array>)/g,
     `$1\n${bundleXml}\n\t\t\t\t$2`,
   );
   synced = synced.replace(

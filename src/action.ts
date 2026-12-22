@@ -2,7 +2,9 @@ import { findCommandById } from "../config/commands.ts";
 import type { ActionPayload } from "./alfred.ts";
 import {
   closeTabById,
+  copyCurrentTabUrl,
   copyToClipboard,
+  detectFocusedBrowser,
   executeBrowserCommand,
   getCacheDir,
   openUrlInBrowser,
@@ -14,6 +16,16 @@ import { recordRecentCommandId } from "./data.ts";
 function main(): void {
   const raw = process.argv[2];
   if (!raw) return;
+
+  if (raw === "--copy-current-url") {
+    const browser = detectFocusedBrowser();
+    if (!browser) return;
+    const url = copyCurrentTabUrl(browser, false);
+    if (url) {
+      process.stdout.write(url);
+    }
+    return;
+  }
 
   let payload: ActionPayload;
   try {

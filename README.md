@@ -30,9 +30,11 @@ npm run install:alfred
 
 ### One-Time Alfred 6 Setup
 
-1. **Bind `Meta + X` (`⌥X`)**: For security, Alfred clears hotkeys when importing a workflow. In Alfred 6 Preferences → Workflows → **Chrome Command Bar**, double-click the **Hotkey** trigger on the left and press `Option + X` (`⌥X`).
-   - Its **Related Apps** list is already pre-scoped to Chrome Stable, Canary, Dev, Beta, Chromium, and Brave.
-   - You can also summon it globally anytime with your configured keyword (default `cb`).
+1. **Bind Hotkeys**: For security, Alfred clears hotkeys when importing a workflow. In Alfred 6 Preferences → Workflows → **Chrome Command Bar**:
+   - Double-click the top **Hotkey** trigger and press **`Option + X` (`⌥X`)** to open the Command Bar.
+   - Double-click the bottom **Hotkey** trigger (*Copy Current URL*) and press **`Cmd + Shift + C` (`⇧⌘C`)** to copy the current tab URL (just like Arc!).
+   - Both triggers' **Related Apps** lists are already pre-scoped to Chrome Stable, Canary, Dev, Beta, Chromium, and Brave.
+   - You can also summon the Command Bar globally anytime with your configured keyword (default `cb`).
 2. **Customize in Alfred 6 Configuration UI**: Click **Configure Workflow...** to choose your default search engine (Google, DuckDuckGo, Perplexity, Kagi, Bing), default URL open mode (New Tab vs Current Tab), favicons, menu commands, history limit, and global keyword.
 3. **Grant macOS Permissions** (when prompted on first use):
    - **System Settings → Privacy & Security → Automation**: Allow Alfred to control Google Chrome / Canary / Dev / Beta.
