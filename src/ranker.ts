@@ -224,18 +224,19 @@ export function rankResults(input: RankInput): RankedResult[] {
 
   const bookmarkedUrls = new Set(input.bookmarks.map((b) => normalizeUrl(b.url)));
 
-  // Empty query (Arc-style): top 3 recent/quick commands, other open tabs, then top frequent sites
+  // Empty query (Arc-style): top 2 recent/quick commands, other open tabs, then top frequent sites
   if (!query) {
     const results: RankedResult[] = [];
     let score = 300;
+    const MAX_DEFAULT_COMMANDS = 2;
 
-    // 1. Top 3 recent commands (backfilled from featured defaults if fewer than 3 used yet)
+    // 1. Top 2 recent commands (backfilled from defaults if fewer than 2 used yet)
     const commandById = new Map(commands.map((c) => [c.id, c]));
     const addedCmdIds = new Set<string>();
     const recentIds = input.recentCommandIds ?? [];
 
     for (const id of recentIds) {
-      if (addedCmdIds.size >= 3) break;
+      if (addedCmdIds.size >= MAX_DEFAULT_COMMANDS) break;
       const cmd = commandById.get(id);
       if (cmd && !addedCmdIds.has(cmd.id)) {
         addedCmdIds.add(cmd.id);
@@ -245,7 +246,7 @@ export function rankResults(input: RankInput): RankedResult[] {
 
     const defaultQuickIds = ["zoom-150", "duplicate-window", "copy-url", "open-settings"];
     for (const id of defaultQuickIds) {
-      if (addedCmdIds.size >= 3) break;
+      if (addedCmdIds.size >= MAX_DEFAULT_COMMANDS) break;
       const cmd = commandById.get(id);
       if (cmd && !addedCmdIds.has(cmd.id)) {
         addedCmdIds.add(cmd.id);
@@ -269,7 +270,7 @@ export function rankResults(input: RankInput): RankedResult[] {
         return a.windowIndex - b.windowIndex || a.tabIndex - b.tabIndex;
       });
 
-    for (const tab of otherTabs.slice(0, 4)) {
+    for (const tab of otherTabs.slice(0, 7)) {
       results.push({
         kind: "tab",
         score: score--,
@@ -293,7 +294,7 @@ export function rankResults(input: RankInput): RankedResult[] {
       })
       .sort((a, b) => b.frecency - a.frecency);
 
-    for (const item of rankedHistory.slice(0, 4)) {
+    for (const item of rankedHistory.slice(0, 5)) {
       results.push({
         kind: "history",
         score: score--,
@@ -301,20 +302,14 @@ export function rankResults(input: RankInput): RankedResult[] {
       });
     }
 
-    // 4. Overflow: more open tabs & remaining featured commands below the fold
-    for (const tab of otherTabs.slice(4, 10)) {
+    // 4. Overflow: more open tabs below the fold
+    for (const tab of otherTabs.slice(7, 14)) {
       results.push({
         kind: "tab",
         score: score--,
         tab,
         isBookmarked: bookmarkedUrls.has(normalizeUrl(tab.url)),
       });
-    }
-    for (const cmd of commands) {
-      if (cmd.featured && !addedCmdIds.has(cmd.id)) {
-        addedCmdIds.add(cmd.id);
-        results.push({ kind: "command", score: score--, command: cmd });
-      }
     }
 
     return results.slice(0, limit);

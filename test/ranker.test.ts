@@ -95,27 +95,27 @@ describe("parseDirectUrl & normalizeUrl", () => {
 });
 
 describe("rankResults intelligent routing", () => {
-  it("shows recent commands, other open tabs (excluding active front tab), and frequent history on empty query", () => {
+  it("shows only 2 recent/quick commands, other open tabs (excluding active front tab), and frequent history on empty query", () => {
     const res = rankResults({
       query: "",
       tabs: SAMPLE_TABS,
       bookmarks: SAMPLE_BOOKMARKS,
       history: SAMPLE_HISTORY,
       siteSearches: SAMPLE_SITE_SEARCHES,
-      recentCommandIds: ["devtools", "zoom-150"],
+      recentCommandIds: ["devtools", "zoom-150", "open-settings"],
       nowMs: NOW,
     });
-    // Top 2 are recent commands, #3 backfilled default quick command
-    assert.equal(res[0]?.kind, "command");
+    // Exactly 2 commands total in the default empty-query list
+    const commands = res.filter((r) => r.kind === "command");
+    assert.equal(commands.length, 2);
     assert.equal(res[0]?.kind === "command" && res[0].command.id, "devtools");
     assert.equal(res[0]?.kind === "command" && res[0].isRecent, true);
     assert.equal(res[1]?.kind === "command" && res[1].command.id, "zoom-150");
-    assert.equal(res[2]?.kind, "command");
 
-    // Currently active front tab (windowId 10) is excluded; other open tab (windowId 20) is shown right above the fold
+    // Currently active front tab (windowId 10) is excluded; other open tab (windowId 20) starts right at #3
     assert.equal(res.some((r) => r.kind === "tab" && r.tab.windowId === 10), false);
-    assert.equal(res[3]?.kind, "tab");
-    assert.equal(res[3]?.kind === "tab" && res[3].tab.windowId, 20);
+    assert.equal(res[2]?.kind, "tab");
+    assert.equal(res[2]?.kind === "tab" && res[2].tab.windowId, 20);
 
     // Frequent history site appears right after open tabs
     assert.ok(res.some((r) => r.kind === "history" && r.history.title === "TypeScript Handbook"));
