@@ -43,6 +43,16 @@
 				<key>vitoclose</key>
 				<true/>
 			</dict>
+			<dict>
+				<key>destinationuid</key>
+				<string>A1B2C3D4-1000-4000-8000-000000000003</string>
+				<key>modifiers</key>
+				<integer>1048576</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<true/>
+			</dict>
 		</array>
 		<key>A1B2C3D4-1000-4000-8000-000000000003</key>
 		<array>
@@ -59,6 +69,18 @@
 		</array>
 		<key>A1B2C3D4-1000-4000-8000-000000000007</key>
 		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>A1B2C3D4-1000-4000-8000-000000000006</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>sourceoutputuid</key>
+				<string>A1B2C3D4-1000-4000-8000-00000000007B</string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
 			<dict>
 				<key>destinationuid</key>
 				<string>A1B2C3D4-1000-4000-8000-000000000008</string>
@@ -317,6 +339,20 @@ else NODE_BIN=$(command -v node); fi
 			<dict>
 				<key>conditions</key>
 				<array>
+					<dict>
+						<key>inputstring</key>
+						<string>{var:copied_url}</string>
+						<key>matchcasesensitive</key>
+						<false/>
+						<key>matchmode</key>
+						<integer>0</integer>
+						<key>matchstring</key>
+						<string>1</string>
+						<key>outputlabel</key>
+						<string>URL Copied</string>
+						<key>uid</key>
+						<string>A1B2C3D4-1000-4000-8000-00000000007B</string>
+					</dict>
 					<dict>
 						<key>inputstring</key>
 						<string>{var:keep_open}</string>

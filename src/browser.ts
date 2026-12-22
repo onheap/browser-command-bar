@@ -492,46 +492,45 @@ function run(argv) {
   ]);
 }
 
-export function executeBrowserCommand(browser: ChromiumBrowser, command: BrowserCommand): void {
+export function executeBrowserCommand(browser: ChromiumBrowser, command: BrowserCommand): string {
   if (command.kind === "chrome-url" && command.chromePath) {
     const scheme = browser.scheme || "chrome";
     openUrlInBrowser(browser, `${scheme}://${command.chromePath}`);
-    return;
+    return "";
   }
 
   if (command.kind === "jxa" && command.jxaAction) {
-    executeJxaAction(browser, command.jxaAction);
-    return;
+    return executeJxaAction(browser, command.jxaAction);
   }
 
   if (command.kind === "menu") {
     if (typeof command.zoomSteps === "number") {
       executeZoomSteps(browser, command.zoomSteps);
-      return;
+      return "";
     }
     if (command.menuPaths) {
       executeMenuAction(browser, command.menuPaths);
     }
   }
+  return "";
 }
 
 function executeJxaAction(
   browser: ChromiumBrowser,
   action: NonNullable<BrowserCommand["jxaAction"]>,
-): void {
+): string {
   if (action === "move-tab-prev-window") {
     executeTransferTabToPreviousWindow(browser, { closeOriginal: true });
-    return;
+    return "";
   }
 
   if (action === "duplicate-tab-prev-window") {
     executeTransferTabToPreviousWindow(browser, { closeOriginal: false });
-    return;
+    return "";
   }
 
   if (action === "copy-url" || action === "copy-markdown") {
-    copyCurrentTabUrl(browser, action === "copy-markdown");
-    return;
+    return copyCurrentTabUrl(browser, action === "copy-markdown");
   }
 
   const script = `
@@ -636,6 +635,7 @@ function run(argv) {
 }
 `;
   runJxa(script, [browser.appName, action]);
+  return "";
 }
 
 function executeTransferTabToPreviousWindow(

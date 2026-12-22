@@ -45,7 +45,7 @@ npm run install:alfred
 | Key | On Open Tabs | On Bookmarks / History / URLs |
 | :--- | :--- | :--- |
 | `Enter` | Switch to tab (brings window to front) | Open in new tab |
-| `⌘ + Enter` | Copy URL to clipboard | Copy URL to clipboard |
+| `⌘ + Enter` | Copy URL (keeps panel open + notification) | Copy URL (keeps panel open + notification) |
 | `⌥ + Enter` | Close tab (keeps Command Bar open & refreshed) | Open in Incognito window |
 | `⌃ + Enter` | — | Open in current tab |
 | `⇧ + Enter` | Open duplicate in new tab | — |

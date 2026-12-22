@@ -37,6 +37,17 @@ function main(): void {
 
   if (payload.type === "copy-text") {
     copyToClipboard(payload.text);
+    process.stdout.write(
+      JSON.stringify({
+        alfredworkflow: {
+          arg: payload.text,
+          variables: {
+            keep_open: "1",
+            copied_url: "1",
+          },
+        },
+      }),
+    );
     return;
   }
 
@@ -47,13 +58,14 @@ function main(): void {
   }
 
   let keepOpen = false;
+  let copiedText = "";
 
   switch (payload.type) {
     case "command": {
       const command = findCommandById(payload.commandId);
       if (command) {
         recordRecentCommandId(getCacheDir(), command.id);
-        executeBrowserCommand(browser, command);
+        copiedText = executeBrowserCommand(browser, command);
       }
       break;
     }
@@ -78,14 +90,14 @@ function main(): void {
     }
   }
 
-  // Signal Alfred's Conditional node whether to keep the Command Bar open & refreshed
-  const lastQuery = process.env.last_query || "";
+  // Signal Alfred's Conditional node: show notification on copy, keep open on close-tab, else hide
   process.stdout.write(
     JSON.stringify({
       alfredworkflow: {
-        arg: keepOpen ? lastQuery : "",
+        arg: copiedText,
         variables: {
           keep_open: keepOpen ? "1" : "0",
+          copied_url: copiedText ? "1" : "0",
         },
       },
     }),
