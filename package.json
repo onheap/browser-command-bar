@@ -1,6 +1,6 @@
 {
   "name": "chrome-command-bar",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Arc-inspired Command Bar for the Chrome browser family via Alfred",
   "license": "MIT",
   "type": "module",

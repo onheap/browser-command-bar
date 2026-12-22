@@ -36,6 +36,7 @@ const ICONS: readonly IconSpec[] = [
   { name: "search", symbol: "magnifyingglass", bgHex: "#2563EB" },
   { name: "globe", symbol: "globe", bgHex: "#0EA5E9" },
   { name: "tab", symbol: "macwindow", bgHex: "#3B82F6" },
+  { name: "sidebar", symbol: "sidebar.left", bgHex: "#4F46E5" },
   { name: "info", symbol: "info.circle.fill", bgHex: "#64748B" },
 ];
 

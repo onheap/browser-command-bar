@@ -11,6 +11,7 @@ import {
   resolveBrowserFromIdOrBundle,
   sanitizeUrlText,
   switchToTab,
+  toggleVerticalSidebar,
 } from "./browser.ts";
 import {
   invalidateCachedTabs,
@@ -29,6 +30,13 @@ function main(): void {
     if (url) {
       process.stdout.write(url);
     }
+    return;
+  }
+
+  if (raw === "--toggle-sidebar") {
+    const browser = detectFocusedBrowser();
+    if (!browser) return;
+    toggleVerticalSidebar(browser);
     return;
   }
 

@@ -734,6 +734,11 @@ function executeJxaAction(
     return copyCurrentTabUrl(browser, action === "copy-markdown");
   }
 
+  if (action === "toggle-sidebar") {
+    toggleVerticalSidebar(browser);
+    return "";
+  }
+
   const script = `
 function run(argv) {
   const appName = argv[0];
@@ -1032,6 +1037,105 @@ function run(argv) {
 }
 `;
   runJxa(script, [browser.appName, browser.bundleId, JSON.stringify(menuPaths)]);
+}
+
+export function toggleVerticalSidebar(browser: ChromiumBrowser): void {
+  const script = `
+${JXA_FIND_PROC_HELPER}
+function findSidebarToggleButton(el, depth) {
+  if (depth > 8) return null;
+  let role = "";
+  try { role = String(el.role()); } catch (e) { return null; }
+  // Never descend into webpage DOM (fast + immune to untrusted page content)
+  if (role === "AXWebArea" || role === "AXMenuBar") return null;
+  if (role === "AXButton" || role === "AXCheckBox") {
+    let name = "";
+    let desc = "";
+    let help = "";
+    try { name = String(el.name() || ""); } catch (e) {}
+    try { desc = String(el.description() || ""); } catch (e) {}
+    try { help = String(el.help() || ""); } catch (e) {}
+    const combined = (name + " " + desc + " " + help).trim();
+    const isSidebarBtn =
+      /(collapse|expand|hide|show)\\s+(vertical\\s+)?(tabs?|sidebar|tab\\s+strip)/i.test(combined) ||
+      /(vertical\\s+tabs?|tab\\s+strip)\\s+(collapse|expand|toggle)/i.test(combined) ||
+      /^(collapse|expand)$/i.test(name.trim()) ||
+      /^(collapse|expand)$/i.test(desc.trim());
+    const isExcluded = /\\b(group|bookmark|reading|side\\s+panel|extensions?)\\b/i.test(combined);
+    if (isSidebarBtn && !isExcluded) {
+      return el;
+    }
+  }
+  try {
+    const children = el.uiElements();
+    for (let i = 0; i < children.length; i++) {
+      const found = findSidebarToggleButton(children[i], depth + 1);
+      if (found) return found;
+    }
+  } catch (e) {}
+  return null;
+}
+
+function run(argv) {
+  const appName = argv[0];
+  const bundleId = argv[1];
+  const app = Application(appName);
+  app.activate();
+
+  const se = Application("System Events");
+  const proc = findProcess(se, bundleId, appName);
+
+  // 1. Try native macOS menu bar items under View / Tab
+  try {
+    const menuBar = proc.menuBars[0];
+    const candidates = [
+      ["View", "Collapse Vertical Tabs"],
+      ["View", "Expand Vertical Tabs"],
+      ["View", "Collapse Tabs"],
+      ["View", "Expand Tabs"],
+      ["View", "Collapse Sidebar"],
+      ["View", "Expand Sidebar"],
+      ["Tab", "Collapse Vertical Tabs"],
+      ["Tab", "Expand Vertical Tabs"],
+      ["Tab", "Collapse Tabs"],
+      ["Tab", "Expand Tabs"]
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+      try {
+        const item = menuBar.menuBarItems.byName(candidates[i][0]).menus[0].menuItems.byName(candidates[i][1]);
+        if (item.exists() && item.enabled()) {
+          item.click();
+          return "menu";
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+
+  // 2. Try clicking Chrome's native vertical tab strip Collapse/Expand AX button (outside AXWebArea)
+  try {
+    const wins = proc.windows();
+    if (wins.length > 0) {
+      const btn = findSidebarToggleButton(wins[0], 0);
+      if (btn) {
+        try {
+          btn.actions.byName("AXPress").perform();
+        } catch (e) {
+          btn.click();
+        }
+        return "ax-button";
+      }
+    }
+  } catch (e) {}
+
+  // 3. Fallback to Chrome's native Cmd+Shift+L vertical sidebar toggle shortcut
+  try {
+    se.keystroke("l", { using: ["command down", "shift down"] });
+    return "shortcut";
+  } catch (e) {}
+  return "not-found";
+}
+`;
+  runJxa(script, [browser.appName, browser.bundleId]);
 }
 
 export function resolveBrowserFromIdOrBundle(idOrBundle: string): ChromiumBrowser | undefined {

@@ -36,12 +36,21 @@ function escapeXml(value: string): string {
  * (from package.json) into the staged info.plist so config never drifts.
  */
 function renderSyncedPlist(rawPlist: string, version: string): string {
-  const bundleXml = BROWSERS.map(
+  const allBundleXml = BROWSERS.map(
     (b) => `\t\t\t\t\t<string>${escapeXml(b.bundleId)}</string>`,
   ).join("\n");
+  // Exclude Brave from the Opt+S sidebar hotkey so Brave's native shortcut mapping stays untouched
+  const chromeOnlyBundleXml = BROWSERS.filter((b) => b.id !== "brave")
+    .map((b) => `\t\t\t\t\t<string>${escapeXml(b.bundleId)}</string>`)
+    .join("\n");
+
   let synced = rawPlist.replace(
-    /(<key>relatedApps<\/key>\s*<array>)[\s\S]*?(<\/array>)/g,
-    `$1\n${bundleXml}\n\t\t\t\t$2`,
+    /(<key>relatedApps<\/key>\s*<array>)[\s\S]*?(<\/array>[\s\S]*?<key>uid<\/key>\s*<string>([^<]+)<\/string>)/g,
+    (_match, open, tail, uid) => {
+      const items =
+        uid === "A1B2C3D4-1000-4000-8000-000000000010" ? chromeOnlyBundleXml : allBundleXml;
+      return `${open}\n${items}\n\t\t\t\t${tail}`;
+    },
   );
   synced = synced.replace(
     /(<key>variablesdontexport<\/key>\s*<array\/>\s*<key>version<\/key>\s*<string>)[^<]+(<\/string>)/,

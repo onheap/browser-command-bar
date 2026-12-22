@@ -24,7 +24,8 @@ export interface BrowserCommand {
     | "copy-url"
     | "copy-markdown"
     | "move-tab-prev-window"
-    | "duplicate-tab-prev-window";
+    | "duplicate-tab-prev-window"
+    | "toggle-sidebar";
   /**
    * For kind === "menu": list of candidate menu paths [Menu, Item, ...Subitems].
    * The first matching enabled menu item is clicked (supports toggle pairs like Pin/Unpin).
@@ -251,6 +252,24 @@ export const COMMANDS: readonly BrowserCommand[] = [
   },
 
   // --- Advanced Tab & UI Actions (Tier 2: macOS Menu Bar) ---
+  {
+    id: "toggle-sidebar",
+    title: "Toggle Vertical Sidebar",
+    subtitle: "Collapse or expand the vertical tab sidebar (Opt+S)",
+    aliases: [
+      "sidebar",
+      "toggle sidebar",
+      "vertical sidebar",
+      "vertical tabs",
+      "collapse sidebar",
+      "expand sidebar",
+      "hide sidebar",
+      "show sidebar",
+    ],
+    icon: "sidebar",
+    kind: "jxa",
+    jxaAction: "toggle-sidebar",
+  },
   {
     id: "pin-tab",
     title: "Pin / Unpin Tab",

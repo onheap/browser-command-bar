@@ -435,4 +435,21 @@ describe("rankResults intelligent routing", () => {
       assert.equal(res[0].tab.url, "https://github.com/org/active");
     }
   });
+
+  it("ranks Toggle Vertical Sidebar #1 for 'sidebar' or 'vertical sidebar'", () => {
+    for (const q of ["sidebar", "vertical sidebar"]) {
+      const res = rankResults({
+        query: q,
+        tabs: SAMPLE_TABS,
+        bookmarks: SAMPLE_BOOKMARKS,
+        history: SAMPLE_HISTORY,
+        siteSearches: SAMPLE_SITE_SEARCHES,
+        nowMs: NOW,
+      });
+      assert.equal(res[0]?.kind, "command");
+      if (res[0]?.kind === "command") {
+        assert.equal(res[0].command.id, "toggle-sidebar");
+      }
+    }
+  });
 });
