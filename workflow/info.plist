@@ -474,7 +474,7 @@ exec "$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
 				<key>hotkey</key>
 				<integer>1</integer>
 				<key>hotmod</key>
-				<integer>524288</integer>
+				<integer>1048576</integer>
 				<key>hotstring</key>
 				<string>S</string>
 				<key>leftcursor</key>
@@ -539,7 +539,7 @@ exec "$NODE_BIN" --no-warnings src/action.ts --toggle-sidebar</string>
 Setup:
 1. Double-click the top Hotkey node and press Option+X (Meta+X) to open the Command Bar.
 2. Double-click the middle Hotkey node and press Cmd+Shift+C to copy the current tab URL.
-3. Double-click the bottom Hotkey node and press Option+S to toggle Chrome's vertical sidebar.
+3. Double-click the bottom Hotkey node and press Cmd+S to toggle Chrome's vertical sidebar.
    All triggers are pre-scoped to Chrome browsers.
 4. Click "Configure Workflow..." in Alfred to customize your default search engine,
    open-in-new-tab behavior, favicons, history limit, global keyword, and optional Node.js Path.
@@ -623,7 +623,7 @@ Modifier Keys:
 		<key>A1B2C3D4-1000-4000-8000-000000000010</key>
 		<dict>
 			<key>note</key>
-			<string>Toggle Vertical Sidebar (Option+S)</string>
+			<string>Toggle Vertical Sidebar (Cmd+S)</string>
 			<key>xpos</key>
 			<integer>60</integer>
 			<key>ypos</key>

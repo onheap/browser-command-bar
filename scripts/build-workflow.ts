@@ -39,7 +39,7 @@ function renderSyncedPlist(rawPlist: string, version: string): string {
   const allBundleXml = BROWSERS.map(
     (b) => `\t\t\t\t\t<string>${escapeXml(b.bundleId)}</string>`,
   ).join("\n");
-  // Exclude Brave from the Opt+S sidebar hotkey so Brave's native shortcut mapping stays untouched
+  // Exclude Brave from the Cmd+S sidebar hotkey so Brave's native shortcut mapping stays untouched
   const chromeOnlyBundleXml = BROWSERS.filter((b) => b.id !== "brave")
     .map((b) => `\t\t\t\t\t<string>${escapeXml(b.bundleId)}</string>`)
     .join("\n");
