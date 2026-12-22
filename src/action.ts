@@ -9,6 +9,7 @@ import {
   getCacheDir,
   openUrlInBrowser,
   resolveBrowserFromIdOrBundle,
+  sanitizeUrlText,
   switchToTab,
 } from "./browser.ts";
 import {
@@ -40,12 +41,13 @@ function main(): void {
   }
 
   if (payload.type === "copy-text") {
-    if (typeof payload.text === "string" && payload.text.length > 0) {
-      copyToClipboard(payload.text);
+    const cleanText = typeof payload.text === "string" ? sanitizeUrlText(payload.text) : "";
+    if (cleanText.length > 0) {
+      copyToClipboard(cleanText);
       process.stdout.write(
         JSON.stringify({
           alfredworkflow: {
-            arg: payload.text,
+            arg: cleanText,
             variables: {
               keep_open: "1",
               copied_url: "1",

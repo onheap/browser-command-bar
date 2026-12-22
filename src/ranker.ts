@@ -65,7 +65,7 @@ export interface RankInput {
   limit?: number;
 }
 
-const KNOWN_SCHEMES = /^(https?|chrome|brave|edge|about):\/\//i;
+const KNOWN_SCHEMES = /^(https?|chrome|brave|about):\/\//i;
 const LOCALHOST_RE = /^(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/i;
 const BARE_DOMAIN_RE = /^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?(\/[^\s]*)?$/i;
 
@@ -216,13 +216,40 @@ export function computeFrecency(
   return Math.min(35, visitSignal * 3.5 + recency * 18);
 }
 
+function buildOpenTabBookmarkSet(
+  tabs: readonly OpenTab[],
+  bookmarks: readonly BookmarkEntry[],
+): Set<string> {
+  const set = new Set<string>();
+  if (tabs.length === 0 || bookmarks.length === 0) return set;
+
+  const tabHosts: string[] = [];
+  const seenHosts = new Set<string>();
+  for (const t of tabs) {
+    const h = parseUrlParts(t.url).host;
+    if (h && !seenHosts.has(h)) {
+      seenHosts.add(h);
+      tabHosts.push(h);
+    }
+  }
+  if (tabHosts.length === 0) return set;
+
+  for (const b of bookmarks) {
+    const lower = b.url.toLowerCase();
+    if (tabHosts.some((h) => lower.includes(h))) {
+      set.add(normalizeUrl(b.url));
+    }
+  }
+  return set;
+}
+
 export function rankResults(input: RankInput): RankedResult[] {
   const query = input.query.trim();
   const commands = input.commands ?? COMMANDS;
   const nowMs = input.nowMs ?? Date.now();
   const limit = input.limit ?? 20;
 
-  const bookmarkedUrls = new Set(input.bookmarks.map((b) => normalizeUrl(b.url)));
+  const bookmarkedUrls = buildOpenTabBookmarkSet(input.tabs, input.bookmarks);
 
   // Empty query (Arc-style): top 2 recent/quick commands, other open tabs, then top frequent sites
   if (!query) {
@@ -346,7 +373,7 @@ export function rankResults(input: RankInput): RankedResult[] {
           score: 72,
           engine,
           searchTerms: "",
-          url: engine.urlTemplate.replace("{searchTerms}", ""),
+          url: buildSiteSearchUrl(engine, ""),
         });
       }
     }

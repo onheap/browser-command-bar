@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ChromiumBrowser } from "../config/browsers.ts";
+import { sanitizeDisplayText } from "./browser.ts";
 import type { FaviconResolver } from "./favicons.ts";
 import type { RankedResult } from "./ranker.ts";
 
@@ -66,15 +67,20 @@ function webIcon(
   return assetIcon(fallbackName);
 }
 
+const HTTP_URL_RE = /^https?:\/\//i;
+
+function safeQuickLookUrl(url: string): string | undefined {
+  return HTTP_URL_RE.test(url) ? url : undefined;
+}
+
 function shortUrl(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
     const host = u.hostname.replace(/^www\./, "");
     const rest = (u.pathname === "/" ? "" : u.pathname) + u.search;
-    const combined = `${host}${rest}`;
-    return combined.length > 68 ? `${combined.slice(0, 65)}...` : combined;
+    return sanitizeDisplayText(`${host}${rest}`, 68);
   } catch {
-    return rawUrl.length > 68 ? `${rawUrl.slice(0, 65)}...` : rawUrl;
+    return sanitizeDisplayText(rawUrl, 68);
   }
 }
 
@@ -133,13 +139,15 @@ export function buildAlfredItems(
         const { tab, isBookmarked } = result;
         const badge = isBookmarked ? "● ★ Tab" : "● Tab";
         const winLabel = tab.isFrontWindow ? "Current Win" : `Win ${tab.windowIndex}`;
+        const displayUrl = shortUrl(tab.url);
+        const safeTitle = sanitizeDisplayText(tab.title, 160) || displayUrl;
         // Slot-based UID (safe because skipknowledge: true) keeps Alfred's selection pinned
         // to the same row when closing tabs via Opt+Enter, so the next tab slides under your cursor.
         const slotUid = `tab-slot:${tabSlot++}`;
         return {
           uid: slotUid,
-          title: tab.title || shortUrl(tab.url),
-          subtitle: `${badge} · ${winLabel} · ${shortUrl(tab.url)}`,
+          title: safeTitle,
+          subtitle: `${badge} · ${winLabel} · ${displayUrl}`,
           arg: encodePayload({
             type: "switch-tab",
             browserId: browser.id,
@@ -147,18 +155,18 @@ export function buildAlfredItems(
             tabId: tab.tabId,
             tabIndex: tab.tabIndex,
           }),
-          quicklookurl: tab.url,
+          quicklookurl: safeQuickLookUrl(tab.url),
           icon: webIcon(tab.url, favicons, "tab"),
           mods: {
             cmd: {
               valid: true,
-              subtitle: `⌘ Copy URL · ${tab.url}`,
+              subtitle: `⌘ Copy URL · ${displayUrl}`,
               arg: encodePayload({ type: "copy-text", text: tab.url }),
               icon: assetIcon("copy"),
             },
             alt: {
               valid: true,
-              subtitle: `⌥ Close Tab · ${tab.title || shortUrl(tab.url)}`,
+              subtitle: `⌥ Close Tab · ${safeTitle}`,
               arg: encodePayload({
                 type: "close-tab",
                 browserId: browser.id,
@@ -180,18 +188,20 @@ export function buildAlfredItems(
 
       case "bookmark": {
         const { bookmark } = result;
-        const folderText = bookmark.folder ? ` · ${bookmark.folder}` : "";
+        const safeFolder = sanitizeDisplayText(bookmark.folder, 80);
+        const folderText = safeFolder ? ` · ${safeFolder}` : "";
+        const displayUrl = shortUrl(bookmark.url);
         return {
           uid: `bm:${browser.id}:${bookmark.url}`,
-          title: bookmark.title,
-          subtitle: `★ Bookmark${folderText} · ${shortUrl(bookmark.url)}`,
+          title: sanitizeDisplayText(bookmark.title, 160) || displayUrl,
+          subtitle: `★ Bookmark${folderText} · ${displayUrl}`,
           arg: encodePayload({
             type: "open-url",
             browserId: browser.id,
             url: bookmark.url,
             currentTab: openInCurrentTab,
           }),
-          quicklookurl: bookmark.url,
+          quicklookurl: safeQuickLookUrl(bookmark.url),
           icon: webIcon(bookmark.url, favicons, "bookmark"),
           mods: urlMods(browser, bookmark.url, openInCurrentTab),
         };
@@ -201,17 +211,18 @@ export function buildAlfredItems(
         const { history } = result;
         const when = formatRelativeTime(history.lastVisitMs, nowMs);
         const whenPart = when ? ` · ${when}` : "";
+        const displayUrl = shortUrl(history.url);
         return {
           uid: `hist:${browser.id}:${history.url}`,
-          title: history.title,
-          subtitle: `◷ History${whenPart} · ${shortUrl(history.url)}`,
+          title: sanitizeDisplayText(history.title, 160) || displayUrl,
+          subtitle: `◷ History${whenPart} · ${displayUrl}`,
           arg: encodePayload({
             type: "open-url",
             browserId: browser.id,
             url: history.url,
             currentTab: openInCurrentTab,
           }),
-          quicklookurl: history.url,
+          quicklookurl: safeQuickLookUrl(history.url),
           icon: webIcon(history.url, favicons, "history"),
           mods: urlMods(browser, history.url, openInCurrentTab),
         };
@@ -219,10 +230,11 @@ export function buildAlfredItems(
 
       case "site-search": {
         const { engine, searchTerms, url } = result;
+        const safeName = sanitizeDisplayText(engine.name, 60) || engine.keyword;
         if (!searchTerms) {
           return {
             uid: `site-hint:${engine.keyword}`,
-            title: `Search ${engine.name}...`,
+            title: `Search ${safeName}...`,
             subtitle: `⌕ Site Search · Press Tab then type your query (${engine.keyword} <query>)`,
             valid: false,
             autocomplete: `${engine.keyword} `,
@@ -231,7 +243,7 @@ export function buildAlfredItems(
         }
         return {
           uid: `site:${engine.keyword}:${searchTerms}`,
-          title: `Search ${engine.name} for "${searchTerms}"`,
+          title: `Search ${safeName} for "${sanitizeDisplayText(searchTerms, 120)}"`,
           subtitle: `⌕ Site Search · ${browser.name} · ${shortUrl(url)}`,
           arg: encodePayload({
             type: "open-url",
@@ -239,7 +251,7 @@ export function buildAlfredItems(
             url,
             currentTab: openInCurrentTab,
           }),
-          quicklookurl: url,
+          quicklookurl: safeQuickLookUrl(url),
           icon: webIcon(url, favicons, "search"),
           mods: urlMods(browser, url, openInCurrentTab),
         };
@@ -248,15 +260,15 @@ export function buildAlfredItems(
       case "direct-url": {
         return {
           uid: `url:${result.url}`,
-          title: `Open ${result.displayUrl}`,
-          subtitle: `↗ Direct URL · ${browser.name} · ${result.url}`,
+          title: `Open ${sanitizeDisplayText(result.displayUrl, 160)}`,
+          subtitle: `↗ Direct URL · ${browser.name} · ${shortUrl(result.url)}`,
           arg: encodePayload({
             type: "open-url",
             browserId: browser.id,
             url: result.url,
             currentTab: openInCurrentTab,
           }),
-          quicklookurl: result.url,
+          quicklookurl: safeQuickLookUrl(result.url),
           icon: webIcon(result.url, favicons, "globe"),
           mods: urlMods(browser, result.url, openInCurrentTab),
         };
@@ -265,7 +277,7 @@ export function buildAlfredItems(
       case "web-search": {
         return {
           uid: `search:${result.engineName}:${result.query}`,
-          title: `Search ${result.engineName} for "${result.query}"`,
+          title: `Search ${result.engineName} for "${sanitizeDisplayText(result.query, 120)}"`,
           subtitle: `⌕ Web Search · ${browser.name}`,
           arg: encodePayload({
             type: "open-url",
@@ -297,7 +309,7 @@ function urlMods(
   return {
     cmd: {
       valid: true,
-      subtitle: `⌘ Copy URL · ${url}`,
+      subtitle: `⌘ Copy URL · ${shortUrl(url)}`,
       arg: encodePayload({ type: "copy-text", text: url }),
       icon: assetIcon("copy"),
     },

@@ -31,6 +31,8 @@ export interface FocusedBrowserState {
 }
 
 const ALLOWED_URL_PROTOCOLS = new Set(["http:", "https:", "chrome:", "brave:", "about:"]);
+const BIDI_CONTROL_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F\u2028\u2029]+/g;
 
 export function isAllowedBrowserUrl(rawUrl: string): boolean {
   try {
@@ -41,16 +43,54 @@ export function isAllowedBrowserUrl(rawUrl: string): boolean {
   }
 }
 
+export function sanitizeDisplayText(text: string, maxLen = 200): string {
+  const cleaned = text
+    .replace(BIDI_CONTROL_RE, "")
+    .replace(CONTROL_CHARS_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+const MARKDOWN_URL_ESCAPES: Record<string, string> = {
+  "(": "%28",
+  ")": "%29",
+  "<": "%3C",
+  ">": "%3E",
+  " ": "%20",
+  "\t": "%09",
+};
+
+export function sanitizeUrlText(url: string): string {
+  return url.replace(BIDI_CONTROL_RE, "").replace(CONTROL_CHARS_RE, "");
+}
+
+export function formatMarkdownLink(title: string, url: string): string {
+  const cleanUrl = sanitizeUrlText(url);
+  const rawTitle = sanitizeDisplayText(title, 240) || sanitizeDisplayText(cleanUrl, 240);
+  const safeTitle = rawTitle.replace(/[\\[\]]/g, "\\$&");
+  const safeUrl = cleanUrl.replace(/[()<> \t]/g, (ch) => MARKDOWN_URL_ESCAPES[ch] ?? ch);
+  return `[${safeTitle}](${safeUrl})`;
+}
+
+let memoizedCacheDirKey: string | null = null;
+let memoizedCacheDir: string | null = null;
+
 export function getCacheDir(): string {
+  const envDir = process.env.alfred_workflow_cache || "";
+  if (memoizedCacheDir && memoizedCacheDirKey === envDir) {
+    return memoizedCacheDir;
+  }
   const uid = os.userInfo().uid;
-  const dir =
-    process.env.alfred_workflow_cache || path.join(os.tmpdir(), `chrome-command-bar-cache-${uid}`);
+  const dir = envDir || path.join(os.tmpdir(), `chrome-command-bar-cache-${uid}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
     fs.chmodSync(dir, 0o700);
   } catch {
     // non-fatal
   }
+  memoizedCacheDirKey = envDir;
+  memoizedCacheDir = dir;
   return dir;
 }
 
@@ -153,7 +193,7 @@ function extractTabs(app) {
             windowIndex: winIndex,
             tabId: Number(tabIds[ti] || 0),
             tabIndex: tabIndex,
-            title: String(titles[ti] || ""),
+            title: String(titles[ti] || "").slice(0, 256),
             url: String(urls[ti] || ""),
             isActive: tabIndex === activeIdx,
             isFrontWindow: winIndex === 1
@@ -191,7 +231,7 @@ function extractTabs(app) {
           windowIndex: winIndex,
           tabId: Number(tabIds[ti] || 0),
           tabIndex: tabIndex,
-          title: String(titles[ti] || ""),
+          title: String(titles[ti] || "").slice(0, 256),
           url: String(urls[ti] || ""),
           isActive: tabIndex === activeIdx,
           isFrontWindow: winIndex === 1
@@ -425,14 +465,14 @@ function run(argv) {
   if (!info.url) return "";
 
   if (asMarkdown) {
-    const safeTitle = (info.title || info.url).replace(/[\[\]]/g, "\\$&");
-    const md = `[${safeTitle}](${info.url})`;
+    const md = formatMarkdownLink(info.title, info.url);
     copyToClipboard(md);
     return md;
   }
 
-  copyToClipboard(info.url);
-  return info.url;
+  const cleanUrl = sanitizeUrlText(info.url);
+  copyToClipboard(cleanUrl);
+  return cleanUrl;
 }
 
 const JXA_FIND_PROC_HELPER = `
@@ -445,6 +485,30 @@ function findProcess(se, bundleId, appName) {
 }
 `;
 
+const JXA_RAISE_WINDOW_HELPER = `
+function raiseWindowByTitle(se, bundleId, appName, title) {
+  if (!title) return false;
+  try {
+    const proc = findProcess(se, bundleId, appName);
+    const axWins = proc.windows();
+    const targetLower = title.toLowerCase();
+    const matches = [];
+    for (let i = 0; i < axWins.length; i++) {
+      const lower = String(axWins[i].name() || "").toLowerCase();
+      const isMatch = targetLower.length < 4
+        ? (lower === targetLower || lower.indexOf(targetLower + " - ") === 0)
+        : lower.indexOf(targetLower) !== -1;
+      if (isMatch) matches.push(axWins[i]);
+    }
+    if (matches.length === 1) {
+      matches[0].actions.byName("AXRaise").perform();
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+`;
+
 export function switchToTab(
   browser: ChromiumBrowser,
   windowId: number,
@@ -453,6 +517,7 @@ export function switchToTab(
 ): void {
   const script = `
 ${JXA_FIND_PROC_HELPER}
+${JXA_RAISE_WINDOW_HELPER}
 function run(argv) {
   const appName = argv[0];
   const bundleId = argv[1];
@@ -488,26 +553,8 @@ function run(argv) {
   app.activate();
 
   // Raise exact window across multi-window Chrome instances if Accessibility is enabled.
-  // Only raise when the title match is unambiguous to prevent short/spoofed titles raising the wrong window.
   if (targetTitle) {
-    try {
-      const se = Application("System Events");
-      const proc = findProcess(se, bundleId, appName);
-      const axWins = proc.windows();
-      const targetLower = targetTitle.toLowerCase();
-      const matches = [];
-      for (let i = 0; i < axWins.length; i++) {
-        const name = String(axWins[i].name() || "");
-        const lower = name.toLowerCase();
-        const isMatch = targetLower.length < 4
-          ? (lower === targetLower || lower.indexOf(targetLower + " - ") === 0)
-          : lower.indexOf(targetLower) !== -1;
-        if (isMatch) matches.push(axWins[i]);
-      }
-      if (matches.length === 1) {
-        matches[0].actions.byName("AXRaise").perform();
-      }
-    } catch (e) {}
+    raiseWindowByTitle(Application("System Events"), bundleId, appName, targetTitle);
   }
 }
 `;
@@ -565,7 +612,10 @@ function run(argv) {
   return "";
 }
 `;
-  return runJxa(script, [browser.appName, String(windowId), String(tabIndex), String(tabId)]);
+  return sanitizeDisplayText(
+    runJxa(script, [browser.appName, String(windowId), String(tabIndex), String(tabId)]),
+    120,
+  );
 }
 
 export function openUrlInBrowser(
@@ -784,6 +834,7 @@ function executeTransferTabToPreviousWindow(
 ): void {
   const script = `
 ${JXA_FIND_PROC_HELPER}
+${JXA_RAISE_WINDOW_HELPER}
 function run(argv) {
   const appName = argv[0];
   const bundleId = argv[1];
@@ -872,15 +923,9 @@ function run(argv) {
 
   try {
     const se = Application("System Events");
-    const proc = findProcess(se, bundleId, appName);
-    const axWins = proc.windows();
     const newTitle = String(prevWin.activeTab().title() || "");
-    for (let i = 0; i < axWins.length; i++) {
-      const name = String(axWins[i].name() || "");
-      if ((newTitle && name.indexOf(newTitle) !== -1) || (prevTitle && name.indexOf(prevTitle) !== -1)) {
-        axWins[i].actions.byName("AXRaise").perform();
-        break;
-      }
+    if (!raiseWindowByTitle(se, bundleId, appName, newTitle)) {
+      raiseWindowByTitle(se, bundleId, appName, prevTitle);
     }
   } catch (e) {}
 

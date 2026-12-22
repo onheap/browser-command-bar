@@ -53,7 +53,7 @@ export class FaviconResolver {
     }
 
     const host = parsed.hostname.toLowerCase();
-    if (!host || this.missCache.has(host)) return null;
+    if (!host || host.length > 200 || this.missCache.has(host)) return null;
 
     const safeFile = host.replace(/[^a-z0-9.-]/g, "_") + ".png";
     const cachedFile = path.resolve(this.faviconsDir, safeFile);
@@ -118,7 +118,7 @@ export class FaviconResolver {
         SELECT b.image_data
         FROM icon_mapping im
         JOIN favicon_bitmaps b ON im.icon_id = b.icon_id
-        WHERE (im.page_url = ? OR im.page_url LIKE ?)
+        WHERE (im.page_url = ? OR (im.page_url >= ? AND im.page_url < ?))
           AND b.image_data IS NOT NULL
         ORDER BY b.width DESC
         LIMIT 1
@@ -139,7 +139,7 @@ export class FaviconResolver {
       const exact = this.exactStmt.get(rawUrl) as { image_data?: Uint8Array } | undefined;
       if (exact?.image_data) return exact.image_data;
 
-      const byOrigin = this.originStmt.get(origin, `${origin}/%`) as
+      const byOrigin = this.originStmt.get(origin, `${origin}/`, `${origin}0`) as
         | { image_data?: Uint8Array }
         | undefined;
       return byOrigin?.image_data ?? null;

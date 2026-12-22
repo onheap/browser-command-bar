@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { OpenTab } from "./browser.ts";
+import { sanitizeDisplayText, type OpenTab } from "./browser.ts";
 
 export interface BookmarkEntry {
   title: string;
@@ -43,6 +43,11 @@ interface ChromeBookmarksFile {
 
 const WEBKIT_EPOCH_OFFSET_SEC = 11644473600;
 const SAFE_BOOKMARK_SCHEME = /^(https?|chrome|brave):\/\//i;
+const SAFE_HTTP_SCHEME = /^https?:\/\//i;
+
+function isValidSiteSearchTemplate(raw: string): boolean {
+  return SAFE_HTTP_SCHEME.test(raw) && !/[\s\u0000-\u001F\u007F]/.test(raw);
+}
 
 export function webkitTimestampToUnixMs(webkitMicros: number): number {
   if (!webkitMicros || webkitMicros <= 0) return 0;
@@ -247,7 +252,7 @@ export function readHistory(
   const srcPath = path.join(profileDir, "History");
   const baseStamp = getSqliteStamp(srcPath);
   if (!baseStamp) return [];
-  const stamp = `${baseStamp}:${limit}`;
+  const stamp = `${baseStamp}:${limit}:v2`;
 
   // Fast path: serve minimal pre-extracted JSON cache (0600) when History mtime hasn't changed
   const jsonCachePath = path.join(cacheDir, `history-${browserId}.json`);
@@ -258,7 +263,7 @@ export function readHistory(
         entries?: HistoryEntry[];
       };
       if (cached.stamp === stamp && Array.isArray(cached.entries)) {
-        return cached.entries;
+        return cached.entries.filter((e) => SAFE_HTTP_SCHEME.test(e.url || ""));
       }
     }
   } catch {
@@ -272,12 +277,23 @@ export function readHistory(
   if (!handle) return [];
 
   try {
+    // Convert Chrome's 64-bit WebKit microsecond timestamp (> Number.MAX_SAFE_INTEGER)
+    // to Unix ms inside SQLite so node:sqlite never throws RangeError on int64 reads.
     const rows = handle.db
       .prepare(`
-        SELECT url, title, visit_count, typed_count, last_visit_time
+        SELECT
+          url,
+          title,
+          visit_count,
+          typed_count,
+          CASE
+            WHEN last_visit_time > 11644473600000000
+              THEN (last_visit_time / 1000) - 11644473600000
+            ELSE 0
+          END AS last_visit_ms
         FROM urls
         WHERE hidden = 0
-          AND url NOT LIKE 'chrome-extension://%'
+          AND (url LIKE 'http://%' OR url LIKE 'https://%')
         ORDER BY last_visit_time DESC
         LIMIT ?
       `)
@@ -286,7 +302,7 @@ export function readHistory(
       title: string;
       visit_count: number;
       typed_count: number;
-      last_visit_time: number;
+      last_visit_ms: number;
     }>;
 
     const entries: HistoryEntry[] = rows.map((row) => ({
@@ -294,7 +310,7 @@ export function readHistory(
       url: row.url,
       visitCount: Number(row.visit_count || 0),
       typedCount: Number(row.typed_count || 0),
-      lastVisitMs: webkitTimestampToUnixMs(Number(row.last_visit_time || 0)),
+      lastVisitMs: Number(row.last_visit_ms || 0),
     }));
 
     try {
@@ -342,7 +358,7 @@ export function readSiteSearchEngines(
       };
       if (cached.stamp === stamp && Array.isArray(cached.engines)) {
         for (const engine of cached.engines) {
-          if (/^https?:\/\//i.test(engine.urlTemplate)) {
+          if (isValidSiteSearchTemplate(engine.urlTemplate || "")) {
             byKeyword.set(engine.keyword.toLowerCase(), engine);
           }
         }
@@ -371,11 +387,11 @@ export function readSiteSearchEngines(
 
     const extracted: SiteSearchEngine[] = [];
     for (const row of rows) {
-      const kw = (row.keyword || "").trim().toLowerCase();
-      if (!kw || kw.startsWith("@")) continue;
-      if (!/^https?:\/\//i.test(row.url || "")) continue;
+      const kw = sanitizeDisplayText(row.keyword || "", 40).toLowerCase();
+      if (!kw || kw.startsWith("@") || /\s/.test(kw)) continue;
+      if (!isValidSiteSearchTemplate(row.url || "")) continue;
       const engine: SiteSearchEngine = {
-        name: row.short_name || kw,
+        name: sanitizeDisplayText(row.short_name || kw, 60) || kw,
         keyword: kw,
         urlTemplate: row.url,
       };
@@ -394,7 +410,7 @@ export function readSiteSearchEngines(
 }
 
 export function buildSiteSearchUrl(engine: SiteSearchEngine, searchTerms: string): string {
-  return engine.urlTemplate.replace("{searchTerms}", encodeURIComponent(searchTerms));
+  return engine.urlTemplate.replaceAll("{searchTerms}", encodeURIComponent(searchTerms));
 }
 
 const RECENT_COMMANDS_FILE = "recent-commands.json";
