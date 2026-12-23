@@ -171,6 +171,14 @@ describe("Chrome data helpers", () => {
       "https://x.com/user/status/123",
     );
     assert.equal(
+      cleanTrackingParams("https://x.com/i/flow?s=keep&t=keep"),
+      "https://x.com/i/flow?s=keep&t=keep",
+    );
+    assert.equal(
+      cleanTrackingParams("https://google.com.example.com/search?q=hi&ved=keep"),
+      "https://google.com.example.com/search?q=hi&ved=keep",
+    );
+    assert.equal(
       cleanTrackingParams(
         "https://www.google.com/search?q=chrome+command+bar&rlz=1C5&ved=999&sca_esv=abc",
       ),
@@ -306,6 +314,11 @@ describe("Chrome data helpers", () => {
       { rerunInterval: 0.1 },
     );
     assert.equal(fast.rerun, 0.1);
+
+    const emptyScoped = buildAlfredItems([], BROWSERS[0], null, { scope: "tabs" });
+    assert.equal(emptyScoped.items.length, 1);
+    assert.equal(emptyScoped.items[0]?.title, "No matching tabs");
+    assert.equal(emptyScoped.items[0]?.valid, false);
   });
 
   it("extracts and sanitizes site search engines from WAL-mode Web Data SQLite without leaking temp DBs", () => {

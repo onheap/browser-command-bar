@@ -351,7 +351,11 @@ export function rankResults(input: RankInput): RankedResult[] {
     }
 
     if (scope === "bookmarks") {
-      const historyByUrl = new Map(input.history.map((h) => [normalizeUrl(h.url), h]));
+      const historyByUrl = new Map<string, HistoryEntry>();
+      for (const h of input.history) {
+        const norm = normalizeUrl(h.url);
+        if (!historyByUrl.has(norm)) historyByUrl.set(norm, h);
+      }
       return input.bookmarks
         .map((bm, idx) => {
           const h = historyByUrl.get(normalizeUrl(bm.url));

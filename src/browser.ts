@@ -95,9 +95,14 @@ export function cleanTrackingParams(rawUrl: string): string {
       /^(utm|mtm|pk|hsa)_/.test(k) ||
       (/^(m\.|music\.)?youtube\.com$|^youtu\.be$/.test(host) && (k === "si" || k === "pp" || k === "feature")) ||
       (host === "open.spotify.com" && k === "si") ||
-      ((host === "x.com" || host === "twitter.com") && (k === "s" || k === "t")) ||
-      (/^google\.[a-z.]+$/.test(host) && parsed.pathname === "/search" && GOOGLE_TRACKING.has(k)) ||
-      (/^amazon\.[a-z.]+$/.test(host) && (AMAZON_TRACKING.has(k) || /^p[fd]_rd_/.test(k)));
+      ((host === "x.com" || host === "twitter.com") &&
+        parsed.pathname.includes("/status/") &&
+        (k === "s" || k === "t")) ||
+      (/^google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(host) &&
+        parsed.pathname === "/search" &&
+        GOOGLE_TRACKING.has(k)) ||
+      (/^amazon\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(host) &&
+        (AMAZON_TRACKING.has(k) || /^p[fd]_rd_/.test(k)));
     if (strip) toDelete.push(key);
   }
   if (toDelete.length === 0) return sanitized;
@@ -913,7 +918,10 @@ function run(argv) {
         try { urls = w.tabs.url(); activeIdx = Number(w.activeTabIndex()); } catch (e) { continue; }
         for (let ti = 0; ti < urls.length; ti++) {
           if ((pass === 0) !== (ti + 1 === activeIdx)) continue;
-          const norm = String(urls[ti] || "").trim().toLowerCase().replace(/\\/+$/, "");
+          const norm = String(urls[ti] || "")
+            .trim()
+            .replace(/^[a-z]+:\\/\\/[^/?#]+/i, (m) => m.toLowerCase())
+            .replace(/\\/+$/, "");
           if (!norm) continue;
           const key = mode + "|" + norm;
           if (seen.has(key)) toClose.push({ win: w, tabIndex: ti });

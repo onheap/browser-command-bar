@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { ChromiumBrowser } from "../config/browsers.ts";
 import { sanitizeDisplayText } from "./browser.ts";
 import type { FaviconResolver } from "./favicons.ts";
-import type { RankedResult } from "./ranker.ts";
+import type { RankedResult, SearchScope } from "./ranker.ts";
 
 export type ActionPayload =
   | { type: "command"; browserId: string; commandId: string }
@@ -105,6 +105,7 @@ export interface BuildAlfredOptions {
   openInCurrentTab?: boolean;
   nowMs?: number;
   rerunInterval?: number;
+  scope?: SearchScope;
 }
 
 export function buildAlfredItems(
@@ -295,6 +296,16 @@ export function buildAlfredItems(
 
   const hasOpenTabs = results.some((r) => r.kind === "tab");
   const rerunInterval = options.rerunInterval ?? 0.35;
+
+  if (items.length === 0) {
+    const label = options.scope && options.scope !== "all" ? options.scope : "results";
+    items.push({
+      title: `No matching ${label}`,
+      subtitle: `No ${label} matched your query in ${browser.name}`,
+      valid: false,
+      icon: assetIcon("search"),
+    });
+  }
 
   return {
     ...(hasOpenTabs ? { rerun: rerunInterval } : {}),
