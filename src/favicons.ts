@@ -1,11 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { StatementSync } from "node:sqlite";
-import {
-  openTempSqliteClone,
-  removeSqliteWithSidecars,
-  type TempSqliteHandle,
-} from "./data.ts";
+import { openTempSqliteClone, type TempSqliteHandle } from "./data.ts";
 
 const MAX_FAVICON_BYTES = 256 * 1024;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -97,9 +93,6 @@ export class FaviconResolver {
       return this.exactStmt !== null && this.originStmt !== null;
     }
     this.dbInitAttempted = true;
-
-    // Clean up any legacy persistent Favicons SQLite copy on first miss
-    removeSqliteWithSidecars(path.join(this.cacheDir, "dbs", `${this.browserId}-favicons.sqlite`));
 
     this.handle = openTempSqliteClone(this.srcPath, this.cacheDir, `${this.browserId}-favicons`);
     if (!this.handle) return false;

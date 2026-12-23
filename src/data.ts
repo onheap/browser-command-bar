@@ -41,17 +41,11 @@ interface ChromeBookmarksFile {
   roots?: Record<string, ChromeBookmarkNode>;
 }
 
-const WEBKIT_EPOCH_OFFSET_SEC = 11644473600;
 const SAFE_BOOKMARK_SCHEME = /^(https?|chrome|brave):\/\//i;
 const SAFE_HTTP_SCHEME = /^https?:\/\//i;
 
 function isValidSiteSearchTemplate(raw: string): boolean {
   return SAFE_HTTP_SCHEME.test(raw) && !/[\s\u0000-\u001F\u007F]/.test(raw);
-}
-
-export function webkitTimestampToUnixMs(webkitMicros: number): number {
-  if (!webkitMicros || webkitMicros <= 0) return 0;
-  return Math.floor(webkitMicros / 1000 - WEBKIT_EPOCH_OFFSET_SEC * 1000);
 }
 
 function atomicCopyFile(src: string, dest: string): void {
@@ -92,7 +86,7 @@ function atomicWritePrivateFile(dest: string, content: string): void {
   }
 }
 
-export function removeSqliteWithSidecars(dbPath: string): void {
+function removeSqliteWithSidecars(dbPath: string): void {
   for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`, `${dbPath}.mtime`]) {
     try {
       if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -215,10 +209,12 @@ export function readBookmarks(
     const filePath = path.join(profileDir, "Bookmarks");
     if (!fs.existsSync(filePath)) return [];
 
+    let cachePath: string | null = null;
+    let stamp = "";
     if (cacheDir && browserId) {
       const st = fs.statSync(filePath);
-      const stamp = `${path.basename(profileDir)}:${st.mtimeMs}:${st.size}`;
-      const cachePath = path.join(cacheDir, `bookmarks-${browserId}.json`);
+      stamp = `${path.basename(profileDir)}:${st.mtimeMs}:${st.size}`;
+      cachePath = path.join(cacheDir, `bookmarks-${browserId}.json`);
       try {
         if (fs.existsSync(cachePath)) {
           const cached = JSON.parse(fs.readFileSync(cachePath, "utf8")) as {
@@ -232,19 +228,18 @@ export function readBookmarks(
       } catch {
         // rebuild cache
       }
+    }
 
-      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as ChromeBookmarksFile;
-      const flattened = flattenBookmarksJson(parsed);
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as ChromeBookmarksFile;
+    const flattened = flattenBookmarksJson(parsed);
+    if (cachePath) {
       try {
         atomicWritePrivateFile(cachePath, JSON.stringify({ stamp, entries: flattened }));
       } catch {
         // non-fatal
       }
-      return flattened;
     }
-
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as ChromeBookmarksFile;
-    return flattenBookmarksJson(parsed);
+    return flattened;
   } catch {
     return [];
   }
@@ -276,9 +271,6 @@ export function readHistory(
   } catch {
     // rebuild cache
   }
-
-  // Clean up any legacy persistent History SQLite copy only on cache rebuild
-  removeSqliteWithSidecars(path.join(cacheDir, "dbs", `${browserId}-history.sqlite`));
 
   const handle = openTempSqliteClone(srcPath, cacheDir, `${browserId}-history`);
   if (!handle) return [];
@@ -376,9 +368,6 @@ export function readSiteSearchEngines(
   } catch {
     // refresh extracted cache
   }
-
-  // Clean up any legacy persistent Web Data SQLite copy only on cache rebuild
-  removeSqliteWithSidecars(path.join(cacheDir, "dbs", `${browserId}-webdata.sqlite`));
 
   const handle = openTempSqliteClone(srcPath, cacheDir, `${browserId}-webdata`);
   if (!handle) return Array.from(byKeyword.values());

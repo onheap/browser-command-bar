@@ -331,27 +331,10 @@ export function resolveDirectFocusedBrowser(): {
 }
 
 /**
- * Detects the currently focused Chromium browser and collects all of its open
- * tabs across all windows in a single JXA round trip.
+ * Detects the currently focused Chromium browser via System Events and collects all
+ * open tabs in a single JXA round trip (fallback when Alfred's `focused_app` is unset).
  */
 export function getFocusedBrowserState(): FocusedBrowserState | null {
-  const direct = resolveDirectFocusedBrowser();
-  if (direct) {
-    let tabs: OpenTab[] = [];
-    try {
-      tabs = JSON.parse(runJxa(FETCH_TABS_JXA, [direct.browser.appName])) as OpenTab[];
-    } catch {
-      tabs = [];
-    }
-    return {
-      browser: direct.browser,
-      isFocused: true,
-      profileDirName: direct.profileDirName,
-      profileDir: direct.profileDir,
-      tabs,
-    };
-  }
-
   const known = BROWSERS.map((b) => ({
     id: b.id,
     bundleId: b.bundleId.toLowerCase(),
@@ -562,6 +545,22 @@ function raiseWindowByTitle(se, bundleId, appName, title) {
     }
   } catch (e) {}
   return false;
+}
+`;
+
+const JXA_SORT_WINDOWS_HELPER = `
+function sortWindowsByZOrder(app) {
+  const wins = app.windows();
+  const sorted = [];
+  for (let i = 0; i < wins.length; i++) {
+    let idx = i + 1;
+    let mode = "normal";
+    try { idx = Number(wins[i].index()); } catch (e) {}
+    try { mode = String(wins[i].mode() || "normal"); } catch (e) {}
+    sorted.push({ win: wins[i], index: idx, mode: mode });
+  }
+  sorted.sort((a, b) => a.index - b.index);
+  return sorted;
 }
 `;
 
@@ -799,6 +798,7 @@ function executeJxaAction(
   }
 
   const script = `
+${JXA_SORT_WINDOWS_HELPER}
 function run(argv) {
   const appName = argv[0];
   const action = argv[1];
@@ -899,15 +899,7 @@ function run(argv) {
   }
 
   if (action === "close-duplicate-tabs") {
-    const wins = app.windows();
-    const sorted = [];
-    for (let i = 0; i < wins.length; i++) {
-      let idx = i + 1, mode = "normal";
-      try { idx = Number(wins[i].index()); } catch (e) {}
-      try { mode = String(wins[i].mode() || "normal"); } catch (e) {}
-      sorted.push({ win: wins[i], index: idx, mode: mode });
-    }
-    sorted.sort((a, b) => a.index - b.index);
+    const sorted = sortWindowsByZOrder(app);
     const seen = new Set();
     const toClose = [];
     for (let pass = 0; pass < 2; pass++) {
@@ -953,6 +945,7 @@ function executeTransferTabToPreviousWindow(
   const script = `
 ${JXA_FIND_PROC_HELPER}
 ${JXA_RAISE_WINDOW_HELPER}
+${JXA_SORT_WINDOWS_HELPER}
 function run(argv) {
   const appName = argv[0];
   const bundleId = argv[1];
@@ -960,19 +953,8 @@ function run(argv) {
   const app = Application(appName);
   app.activate();
 
-  const wins = app.windows();
-  if (wins.length === 0) return "no-window";
-
-  // Sort by z-order index: index 1 = current front window, then previous windows
-  const sorted = [];
-  for (let i = 0; i < wins.length; i++) {
-    let idx = i + 1;
-    let mode = "normal";
-    try { idx = Number(wins[i].index()); } catch (e) {}
-    try { mode = String(wins[i].mode() || "normal"); } catch (e) {}
-    sorted.push({ win: wins[i], index: idx, mode: mode });
-  }
-  sorted.sort((a, b) => a.index - b.index);
+  const sorted = sortWindowsByZOrder(app);
+  if (sorted.length === 0) return "no-window";
 
   const frontEntry = sorted[0];
   const frontWin = frontEntry.win;

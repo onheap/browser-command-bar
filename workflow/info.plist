@@ -467,10 +467,6 @@ exec "$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
 				<integer>0</integer>
 				<key>argument</key>
 				<integer>0</integer>
-				<key>focusedappvariable</key>
-				<true/>
-				<key>focusedappvariablename</key>
-				<string>focused_app</string>
 				<key>hotkey</key>
 				<integer>1</integer>
 				<key>hotmod</key>

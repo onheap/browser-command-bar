@@ -189,7 +189,7 @@ export function scoreTextMatch(
   return 0;
 }
 
-export interface MatchField {
+interface MatchField {
   text: string;
   allowWordFuzzy?: boolean;
 }
@@ -198,13 +198,7 @@ export interface MatchField {
  * Multi-token matcher: every space-separated query token must match at least one
  * candidate field. Returns 0 if any token fails to match.
  */
-export function matchFields(query: string, fields: readonly (string | MatchField)[]): number {
-  const qLower = query.trim().toLowerCase();
-  const tokens = qLower.split(/\s+/).filter(Boolean);
-  return matchFieldsPreparsed(qLower, tokens, fields);
-}
-
-function matchFieldsPreparsed(
+function matchFields(
   qLower: string,
   tokens: readonly string[],
   fields: readonly (string | MatchField)[],
@@ -307,6 +301,54 @@ function rankHistoryByFrecency(
     .map((item) => item.entry);
 }
 
+function collectCommands(
+  commands: readonly BrowserCommand[],
+  recentIds: readonly string[],
+  fallbackIds: readonly string[] | null,
+  maxCount: number,
+  startScore: number,
+): RankedResult[] {
+  const byId = new Map(commands.map((c) => [c.id, c]));
+  const added = new Set<string>();
+  const out: RankedResult[] = [];
+  let score = startScore;
+
+  for (const id of recentIds) {
+    if (out.length >= maxCount) return out;
+    const cmd = byId.get(id);
+    if (cmd && !added.has(cmd.id)) {
+      added.add(cmd.id);
+      out.push({ kind: "command", score: score--, command: cmd, isRecent: true });
+    }
+  }
+
+  const remaining = fallbackIds
+    ? fallbackIds.map((id) => byId.get(id)).filter((c): c is BrowserCommand => Boolean(c))
+    : commands;
+  for (const cmd of remaining) {
+    if (out.length >= maxCount) return out;
+    if (!added.has(cmd.id)) {
+      added.add(cmd.id);
+      out.push({ kind: "command", score: score--, command: cmd });
+    }
+  }
+  return out;
+}
+
+function indexHistoryByUrl(history: readonly HistoryEntry[]): {
+  parsed: Array<{ entry: HistoryEntry; parts: UrlParts }>;
+  byUrl: Map<string, HistoryEntry>;
+} {
+  const parsed: Array<{ entry: HistoryEntry; parts: UrlParts }> = [];
+  const byUrl = new Map<string, HistoryEntry>();
+  for (const entry of history) {
+    const parts = parseUrlParts(entry.url);
+    parsed.push({ entry, parts });
+    if (!byUrl.has(parts.normalized)) byUrl.set(parts.normalized, entry);
+  }
+  return { parsed, byUrl };
+}
+
 export function rankResults(input: RankInput): RankedResult[] {
   const { scope, term: query } = parseQueryScope(input.query);
   const commands = input.commands ?? COMMANDS;
@@ -320,23 +362,11 @@ export function rankResults(input: RankInput): RankedResult[] {
 
   // Empty query (Arc default or empty scope "@t"/"@b"/"@h"/"@c")
   if (!query) {
-    const results: RankedResult[] = [];
     let score = 300;
-    const commandById = new Map(commands.map((c) => [c.id, c]));
-    const addedCmdIds = new Set<string>();
+    const recentIds = input.recentCommandIds ?? [];
 
     if (scope === "commands") {
-      for (const id of input.recentCommandIds ?? []) {
-        const cmd = commandById.get(id);
-        if (cmd && !addedCmdIds.has(cmd.id)) {
-          addedCmdIds.add(cmd.id);
-          results.push({ kind: "command", score: score--, command: cmd, isRecent: true });
-        }
-      }
-      for (const cmd of commands) {
-        if (!addedCmdIds.has(cmd.id)) results.push({ kind: "command", score: score--, command: cmd });
-      }
-      return results.slice(0, limit);
+      return collectCommands(commands, recentIds, null, limit, score);
     }
 
     if (scope === "tabs") {
@@ -351,11 +381,7 @@ export function rankResults(input: RankInput): RankedResult[] {
     }
 
     if (scope === "bookmarks") {
-      const historyByUrl = new Map<string, HistoryEntry>();
-      for (const h of input.history) {
-        const norm = normalizeUrl(h.url);
-        if (!historyByUrl.has(norm)) historyByUrl.set(norm, h);
-      }
+      const { byUrl: historyByUrl } = indexHistoryByUrl(input.history);
       return input.bookmarks
         .map((bm, idx) => {
           const h = historyByUrl.get(normalizeUrl(bm.url));
@@ -374,23 +400,14 @@ export function rankResults(input: RankInput): RankedResult[] {
     }
 
     // Default empty query: top 2 commands, other open tabs, top frequent history, overflow tabs
-    const MAX_DEFAULT_COMMANDS = 2;
-    for (const id of input.recentCommandIds ?? []) {
-      if (addedCmdIds.size >= MAX_DEFAULT_COMMANDS) break;
-      const cmd = commandById.get(id);
-      if (cmd && !addedCmdIds.has(cmd.id)) {
-        addedCmdIds.add(cmd.id);
-        results.push({ kind: "command", score: score--, command: cmd, isRecent: true });
-      }
-    }
-    for (const id of ["zoom-150", "duplicate-window", "copy-url", "open-settings"]) {
-      if (addedCmdIds.size >= MAX_DEFAULT_COMMANDS) break;
-      const cmd = commandById.get(id);
-      if (cmd && !addedCmdIds.has(cmd.id)) {
-        addedCmdIds.add(cmd.id);
-        results.push({ kind: "command", score: score--, command: cmd });
-      }
-    }
+    const results = collectCommands(
+      commands,
+      recentIds,
+      ["zoom-150", "duplicate-window", "copy-url", "open-settings"],
+      2,
+      score,
+    );
+    score -= results.length;
 
     const openUrls = new Set(input.tabs.map((t) => normalizeUrl(t.url)));
     const otherTabs = sortTabsByProximity(input.tabs, false);
@@ -455,10 +472,10 @@ export function rankResults(input: RankInput): RankedResult[] {
     }
 
     for (const cmd of commands) {
-      const titleScore = matchFieldsPreparsed(qLower, tokens, [cmd.title]);
+      const titleScore = matchFields(qLower, tokens, [cmd.title]);
       let aliasScore = 0;
       for (const alias of cmd.aliases) {
-        const s = matchFieldsPreparsed(qLower, tokens, [alias]);
+        const s = matchFields(qLower, tokens, [alias]);
         if (s > aliasScore) aliasScore = s;
       }
       const base = Math.max(titleScore, aliasScore);
@@ -478,23 +495,16 @@ export function rankResults(input: RankInput): RankedResult[] {
   }
 
   // Parse history URLs once for tab/bookmark frecency enrichment and history matching
-  const parsedHistory: Array<{ entry: HistoryEntry; parts: UrlParts }> = [];
-  const historyByUrl = new Map<string, HistoryEntry>();
-  if (scope !== "commands") {
-    for (const entry of input.history) {
-      const parts = parseUrlParts(entry.url);
-      parsedHistory.push({ entry, parts });
-      if (!historyByUrl.has(parts.normalized)) {
-        historyByUrl.set(parts.normalized, entry);
-      }
-    }
-  }
+  const { parsed: parsedHistory, byUrl: historyByUrl } =
+    scope !== "commands"
+      ? indexHistoryByUrl(input.history)
+      : { parsed: [], byUrl: new Map<string, HistoryEntry>() };
 
   // 3. Open Tabs (highest priority among URL sources — Arc's anti-duplication rule)
   if (scope === "all" || scope === "tabs") {
     for (const tab of input.tabs) {
       const parts = parseUrlParts(tab.url);
-      const match = matchFieldsPreparsed(qLower, tokens, [
+      const match = matchFields(qLower, tokens, [
         { text: tab.title, allowWordFuzzy: true },
         { text: parts.host, allowWordFuzzy: false },
         { text: parts.cleanUrl, allowWordFuzzy: false },
@@ -535,7 +545,7 @@ export function rankResults(input: RankInput): RankedResult[] {
     for (const bm of input.bookmarks) {
       const parts = parseUrlParts(bm.url);
       if (seenUrls.has(parts.normalized)) continue;
-      const match = matchFieldsPreparsed(qLower, tokens, [
+      const match = matchFields(qLower, tokens, [
         { text: bm.title, allowWordFuzzy: true },
         { text: parts.host, allowWordFuzzy: false },
         { text: parts.cleanUrl, allowWordFuzzy: false },
@@ -560,7 +570,7 @@ export function rankResults(input: RankInput): RankedResult[] {
   if (scope === "all" || scope === "history") {
     for (const { entry: h, parts } of parsedHistory) {
       if (seenUrls.has(parts.normalized)) continue;
-      const match = matchFieldsPreparsed(qLower, tokens, [
+      const match = matchFields(qLower, tokens, [
         { text: h.title, allowWordFuzzy: true },
         { text: parts.host, allowWordFuzzy: false },
         { text: parts.cleanUrl, allowWordFuzzy: false },

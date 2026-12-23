@@ -20,7 +20,6 @@ import {
   readRecentCommandIds,
   readSiteSearchEngines,
   recordRecentCommandId,
-  webkitTimestampToUnixMs,
   writeCachedTabs,
 } from "../src/data.ts";
 import { FaviconResolver } from "../src/favicons.ts";
@@ -50,14 +49,6 @@ describe("Chrome data helpers", () => {
       { title: "Example", url: "https://example.com", folder: "Bookmarks Bar" },
       { title: "GitHub", url: "https://github.com", folder: "Bookmarks Bar / Dev" },
     ]);
-  });
-
-  it("converts Chrome WebKit microsecond timestamps to Unix ms", () => {
-    // 2026-01-01T00:00:00.000Z in Unix seconds = 1767225600
-    const unixSec = 1767225600;
-    const webkitMicros = (unixSec + 11644473600) * 1_000_000;
-    assert.equal(webkitTimestampToUnixMs(webkitMicros), unixSec * 1000);
-    assert.equal(webkitTimestampToUnixMs(0), 0);
   });
 
   it("encodes search terms into site search templates", () => {
