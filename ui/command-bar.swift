@@ -158,140 +158,42 @@ private final class CommandBarPanel: NSPanel {
     override var canBecomeMain: Bool { true }
 }
 
-private final class SurfaceEffectView: NSVisualEffectView {
-    private let tintLayer = CALayer()
-
+@available(macOS 26.0, *)
+private final class LiquidGlassBackdropView: NSGlassEffectView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.addSublayer(tintLayer)
-        updateTint()
+        style = .regular
+        updateGlassTint()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        tintLayer.frame = bounds
-        CATransaction.commit()
-    }
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateTint()
+        updateGlassTint()
     }
 
-    private func updateTint() {
+    private func updateGlassTint() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let isDark = self.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            // Clean bright frosted white in Light Mode, rich frosted charcoal in Dark Mode
-            self.tintLayer.backgroundColor = isDark
-                ? NSColor(calibratedWhite: 0.10, alpha: 0.68).cgColor
-                : NSColor.white.withAlphaComponent(0.62).cgColor
+            // Apple's built-in Liquid Glass tintColor preserves specular refraction & depth
+            // while keeping list text crisp over busy webpages in both Light and Dark Mode.
+            self.tintColor = isDark
+                ? NSColor(calibratedWhite: 0.12, alpha: 0.46)
+                : NSColor.white.withAlphaComponent(0.42)
         }
     }
 }
 
-private final class SearchBoxView: NSView {
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        updateColors()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateColors()
-    }
-
-    func updateColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = self.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            self.layer?.backgroundColor = isDark
-                ? NSColor.white.withAlphaComponent(0.08).cgColor
-                : NSColor.textBackgroundColor.withAlphaComponent(0.75).cgColor
-            self.layer?.borderColor = isDark
-                ? NSColor.white.withAlphaComponent(0.14).cgColor
-                : NSColor.separatorColor.cgColor
-        }
-    }
-}
-
-private final class ScopePillButton: NSButton {
-    let scopeId: String
-    var uiScale: CGFloat = 1.0 {
-        didSet {
-            if abs(oldValue - uiScale) > 0.01 {
-                heightConstraint.constant = round(22 * uiScale)
-                layer?.cornerRadius = round(11 * uiScale)
-                updateStyle()
-                invalidateIntrinsicContentSize()
-            }
-        }
-    }
-    var isActiveScope: Bool = false {
-        didSet { updateStyle() }
-    }
-    private var heightConstraint: NSLayoutConstraint!
-
-    init(scopeId: String, title: String, target: AnyObject?, action: Selector?) {
-        self.scopeId = scopeId
-        super.init(frame: .zero)
-        self.title = title
-        self.target = target
-        self.action = action
-        self.isBordered = false
-        self.bezelStyle = .inline
-        self.wantsLayer = true
-        self.layer?.cornerRadius = 11
-        self.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        self.setButtonType(.momentaryChange)
-        self.translatesAutoresizingMaskIntoConstraints = false
-        self.heightConstraint = self.heightAnchor.constraint(equalToConstant: 22)
-        self.heightConstraint.isActive = true
-        updateStyle()
+private final class FrostedBackdropView: NSVisualEffectView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        material = .hudWindow
+        blendingMode = .behindWindow
+        state = .active
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    override var intrinsicContentSize: NSSize {
-        let base = super.intrinsicContentSize
-        return NSSize(width: base.width + round(18 * uiScale), height: round(22 * uiScale))
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateStyle()
-    }
-
-    private func updateStyle() {
-        let fontSize = round(12 * uiScale * 2) / 2
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = self.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            if self.isActiveScope {
-                self.layer?.backgroundColor = isDark
-                    ? NSColor.white.withAlphaComponent(0.15).cgColor
-                    : NSColor.quaternaryLabelColor.cgColor
-                self.attributedTitle = NSAttributedString(
-                    string: self.title,
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
-                        .foregroundColor: NSColor.labelColor,
-                    ]
-                )
-            } else {
-                self.layer?.backgroundColor = NSColor.clear.cgColor
-                self.attributedTitle = NSAttributedString(
-                    string: self.title,
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: fontSize, weight: .regular),
-                        .foregroundColor: NSColor.secondaryLabelColor,
-                    ]
-                )
-            }
-        }
-    }
 }
 
 private final class CommandRowView: NSTableRowView {
@@ -305,8 +207,8 @@ private final class CommandRowView: NSTableRowView {
 
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
-        let insetRect = bounds.insetBy(dx: 8, dy: 1)
-        let path = NSBezierPath(roundedRect: insetRect, xRadius: 6, yRadius: 6)
+        let insetRect = bounds.insetBy(dx: 10, dy: 2)
+        let path = NSBezierPath(roundedRect: insetRect, xRadius: 8, yRadius: 8)
         (isDestructivePreview ? NSColor.systemRed : NSColor.controlAccentColor).setFill()
         path.fill()
     }
@@ -370,7 +272,7 @@ private final class CommandCellView: NSTableCellView {
         applyScale(1.0)
 
         NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconWidthConstraint,
             iconHeightConstraint,
@@ -379,7 +281,7 @@ private final class CommandCellView: NSTableCellView {
             textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             textStack.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -10),
 
-            badgeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            badgeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             badgeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -439,6 +341,9 @@ private final class CommandCellView: NSTableCellView {
 private final class CommandBarController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let instanceGuard = SingleInstanceGuard()
 
+    private static let scopeIds = ["all", "tabs", "bookmarks", "history", "commands"]
+    private static let scopeTitles = ["All", "Tabs", "Bookmarks", "History", "Commands"]
+
     private var panel: CommandBarPanel!
     private var searchField: NSTextField!
     private var browserLabel: NSTextField!
@@ -447,9 +352,9 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
     private var toastLabel: NSTextField!
     private var emptyLabel: NSTextField!
     private var tableView: NSTableView!
-    private var scopeButtons: [ScopePillButton] = []
+    private var scopeButtons: [NSButton] = []
     private var magView: NSImageView!
-    private var searchBoxHeightConstraint: NSLayoutConstraint!
+    private var searchRowHeightConstraint: NSLayoutConstraint!
     private var magWidthConstraint: NSLayoutConstraint!
     private var magHeightConstraint: NSLayoutConstraint!
     private var bottomDividerBottomConstraint: NSLayoutConstraint!
@@ -789,11 +694,11 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         guard abs(scale - uiScale) > 0.01 else { return }
         uiScale = scale
 
-        let searchH = round(36 * scale)
-        let magDim = round(15 * scale)
+        let searchH = round(42 * scale)
+        let magDim = round(16 * scale)
         let bottomH = round(28 * scale)
 
-        searchBoxHeightConstraint.constant = searchH
+        searchRowHeightConstraint.constant = searchH
         magWidthConstraint.constant = magDim
         magHeightConstraint.constant = magDim
         bottomDividerBottomConstraint.constant = -bottomH
@@ -801,18 +706,25 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         toastCenterYConstraint.constant = -round(bottomH / 2)
         toastMaxWidthConstraint.constant = round(260 * scale)
 
-        magView.image = symbolImage(named: "magnifyingglass")
+        if let sym = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) {
+            let cfg = NSImage.SymbolConfiguration(pointSize: round(15.5 * scale), weight: .medium)
+            let configured = sym.withSymbolConfiguration(cfg) ?? sym
+            configured.isTemplate = true
+            magView.image = configured
+        }
 
-        searchField.font = NSFont.systemFont(ofSize: round(15 * scale * 2) / 2, weight: .regular)
+        searchField.font = NSFont.systemFont(ofSize: round(17 * scale * 2) / 2, weight: .regular)
         browserLabel.font = NSFont.systemFont(ofSize: round(11 * scale * 2) / 2, weight: .medium)
         countLabel.font = NSFont.systemFont(ofSize: round(11 * scale * 2) / 2, weight: .regular)
         footerHintLabel.font = NSFont.systemFont(ofSize: round(11 * scale * 2) / 2, weight: .regular)
         toastLabel.font = NSFont.systemFont(ofSize: round(11 * scale * 2) / 2, weight: .medium)
         emptyLabel.font = NSFont.systemFont(ofSize: round(13 * scale * 2) / 2, weight: .regular)
 
+        let btnSize: NSControl.ControlSize = scale >= 1.3 ? .large : scale >= 1.08 ? .regular : .small
         for btn in scopeButtons {
-            btn.uiScale = scale
+            btn.controlSize = btnSize
         }
+        updateScopePills()
 
         tableView.rowHeight = round(38 * scale)
         if !rows.isEmpty {
@@ -831,11 +743,11 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         let scale = computeScreenScale(for: visible)
         applyUiScale(scale)
 
-        let searchH = round(36 * scale)
+        let searchH = round(42 * scale)
         let scopeH = round(22 * scale)
         let bottomH = round(28 * scale)
         let rowH = round(38 * scale)
-        let chromeH: CGFloat = 10 + searchH + 7 + scopeH + 7 + 1 + 8 + 1 + bottomH + 4
+        let chromeH: CGFloat = 4 + searchH + 2 + scopeH + 8 + 1 + 8 + 1 + bottomH + 4
 
         let width = min(round(680 * scale), round(visible.width * 0.65))
         let height = min(chromeH + rowH * 10, round(visible.height * 0.72))
@@ -846,11 +758,10 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
 
     private func buildPanel() {
         let width: CGFloat = 680
-        // Exact height for 10 full rows (10 * 37 = 370) + header/footer chrome (120) = 490
-        let height: CGFloat = 490
+        let height: CGFloat = 492
 
-        // Titled + fullSizeContentView with hidden titlebar/buttons lets macOS WindowServer
-        // render native rounded corners, rim highlight, and shadow with zero corner artifacts.
+        // Titled + fullSizeContentView with hidden titlebar/buttons lets WindowServer draw
+        // genuine macOS rounded corners, rim highlight, and drop shadow with zero corner artifacts.
         panel = CommandBarPanel(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .fullSizeContentView],
@@ -874,19 +785,27 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         // Open on current Space, never follow user when swiping to another desktop Space
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
 
-        let surface = SurfaceEffectView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-        surface.material = .popover
-        surface.blendingMode = .behindWindow
-        surface.state = .active
-        panel.contentView = surface
+        let surface = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        if #available(macOS 26.0, *) {
+            let glass = LiquidGlassBackdropView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+            glass.contentView = surface
+            panel.contentView = glass
+        } else {
+            let effect = FrostedBackdropView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+            surface.translatesAutoresizingMaskIntoConstraints = false
+            effect.addSubview(surface)
+            NSLayoutConstraint.activate([
+                surface.topAnchor.constraint(equalTo: effect.topAnchor),
+                surface.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+                surface.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+                surface.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+            ])
+            panel.contentView = effect
+        }
 
-        // --- Top Search Box ---
-        let searchBox = SearchBoxView()
-        searchBox.translatesAutoresizingMaskIntoConstraints = false
-        searchBox.wantsLayer = true
-        searchBox.layer?.cornerRadius = 8
-        searchBox.layer?.borderWidth = 1
-        searchBox.updateColors()
+        // --- Spotlight-Style Open Frosted Search Header ---
+        let searchRow = NSView()
+        searchRow.translatesAutoresizingMaskIntoConstraints = false
 
         magView = NSImageView()
         magView.translatesAutoresizingMaskIntoConstraints = false
@@ -904,21 +823,17 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
 
         browserLabel = makeLabel("Chrome", color: .tertiaryLabelColor, align: .right, hug: true)
 
-        searchBox.addSubview(magView)
-        searchBox.addSubview(searchField)
-        searchBox.addSubview(browserLabel)
+        searchRow.addSubview(magView)
+        searchRow.addSubview(searchField)
+        searchRow.addSubview(browserLabel)
 
-        // --- Scope Pill Strip ---
-        let scopes: [(String, String)] = [
-            ("all", "All"),
-            ("tabs", "Tabs"),
-            ("bookmarks", "Bookmarks"),
-            ("history", "History"),
-            ("commands", "Commands"),
-        ]
-        scopeButtons = scopes.map { (id, title) in
-            let btn = ScopePillButton(scopeId: id, title: title, target: self, action: #selector(handleScopePillClick(_:)))
-            btn.isActiveScope = (id == "all")
+        // --- Native macOS Accessory Scope Bar (neutral glass capsule on active, hover-only on inactive) ---
+        scopeButtons = Self.scopeTitles.enumerated().map { idx, title in
+            let btn = NSButton(title: title, target: self, action: #selector(handleScopeButtonClick(_:)))
+            btn.tag = idx
+            btn.bezelStyle = .accessoryBar
+            btn.setButtonType(.momentaryPushIn)
+            btn.translatesAutoresizingMaskIntoConstraints = false
             return btn
         }
         let scopeStack = NSStackView(views: scopeButtons)
@@ -939,6 +854,7 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         scrollView.autohidesScrollers = true
 
         tableView = NSTableView()
+        tableView.style = .plain
         tableView.backgroundColor = .clear
         tableView.headerView = nil
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
@@ -962,7 +878,7 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
 
         let bottomDivider = makeDivider()
 
-        // --- Bottom Bar ---
+        // --- Native Status Footer ---
         footerHintLabel = makeLabel("↩ Open · ⌥↩ Close Tab · ⌘↩ Copy URL · ⇥ Scope", color: .tertiaryLabelColor)
         footerHintLabel.lineBreakMode = .byTruncatingTail
         footerHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -970,7 +886,7 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         toastLabel = makeLabel("", color: .systemGreen, align: .right, hug: true)
         toastLabel.lineBreakMode = .byTruncatingTail
 
-        surface.addSubview(searchBox)
+        surface.addSubview(searchRow)
         surface.addSubview(scopeStack)
         surface.addSubview(countLabel)
         surface.addSubview(topDivider)
@@ -980,39 +896,39 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         surface.addSubview(footerHintLabel)
         surface.addSubview(toastLabel)
 
-        searchBoxHeightConstraint = searchBox.heightAnchor.constraint(equalToConstant: 36)
-        magWidthConstraint = magView.widthAnchor.constraint(equalToConstant: 15)
-        magHeightConstraint = magView.heightAnchor.constraint(equalToConstant: 15)
+        searchRowHeightConstraint = searchRow.heightAnchor.constraint(equalToConstant: 42)
+        magWidthConstraint = magView.widthAnchor.constraint(equalToConstant: 16)
+        magHeightConstraint = magView.heightAnchor.constraint(equalToConstant: 16)
         bottomDividerBottomConstraint = bottomDivider.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -28)
         footerCenterYConstraint = footerHintLabel.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14)
         toastCenterYConstraint = toastLabel.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14)
         toastMaxWidthConstraint = toastLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 260)
 
         NSLayoutConstraint.activate([
-            searchBox.topAnchor.constraint(equalTo: surface.topAnchor, constant: 10),
-            searchBox.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 10),
-            searchBox.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -10),
-            searchBoxHeightConstraint,
+            searchRow.topAnchor.constraint(equalTo: surface.topAnchor, constant: 4),
+            searchRow.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
+            searchRow.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+            searchRowHeightConstraint,
 
-            magView.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 10),
-            magView.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
+            magView.leadingAnchor.constraint(equalTo: searchRow.leadingAnchor, constant: 18),
+            magView.centerYAnchor.constraint(equalTo: searchRow.centerYAnchor),
             magWidthConstraint,
             magHeightConstraint,
 
-            searchField.leadingAnchor.constraint(equalTo: magView.trailingAnchor, constant: 8),
-            searchField.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
-            searchField.trailingAnchor.constraint(equalTo: browserLabel.leadingAnchor, constant: -8),
+            searchField.leadingAnchor.constraint(equalTo: magView.trailingAnchor, constant: 10),
+            searchField.centerYAnchor.constraint(equalTo: searchRow.centerYAnchor),
+            searchField.trailingAnchor.constraint(equalTo: browserLabel.leadingAnchor, constant: -10),
 
-            browserLabel.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -10),
-            browserLabel.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
+            browserLabel.trailingAnchor.constraint(equalTo: searchRow.trailingAnchor, constant: -18),
+            browserLabel.centerYAnchor.constraint(equalTo: searchRow.centerYAnchor),
 
-            scopeStack.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 7),
-            scopeStack.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 10),
+            scopeStack.topAnchor.constraint(equalTo: searchRow.bottomAnchor, constant: 2),
+            scopeStack.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 16),
 
             countLabel.centerYAnchor.constraint(equalTo: scopeStack.centerYAnchor),
-            countLabel.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -14),
+            countLabel.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -18),
 
-            topDivider.topAnchor.constraint(equalTo: scopeStack.bottomAnchor, constant: 7),
+            topDivider.topAnchor.constraint(equalTo: scopeStack.bottomAnchor, constant: 8),
             topDivider.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
             topDivider.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
             topDivider.heightAnchor.constraint(equalToConstant: 1),
@@ -1031,11 +947,11 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
             bottomDividerBottomConstraint,
             bottomDivider.heightAnchor.constraint(equalToConstant: 1),
 
-            footerHintLabel.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 14),
+            footerHintLabel.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 18),
             footerCenterYConstraint,
             footerHintLabel.trailingAnchor.constraint(lessThanOrEqualTo: toastLabel.leadingAnchor, constant: -10),
 
-            toastLabel.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -14),
+            toastLabel.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -18),
             toastCenterYConstraint,
             toastMaxWidthConstraint,
         ])
@@ -1470,8 +1386,12 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         ])
     }
 
-    @objc private func handleScopePillClick(_ sender: ScopePillButton) {
-        sendSetScope(sender.scopeId)
+    @objc private func handleScopeButtonClick(_ sender: NSButton) {
+        let idx = sender.tag
+        guard idx >= 0, idx < Self.scopeIds.count else { return }
+        activeScope = Self.scopeIds[idx]
+        updateScopePills()
+        sendSetScope(activeScope)
         focusSearchFieldPreservingCaret()
     }
 
@@ -1570,8 +1490,20 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
     }
 
     private func updateScopePills() {
+        let idx = Self.scopeIds.firstIndex(of: activeScope) ?? 0
+        let scale = max(1.0, uiScale)
+        let fontSize = round(12 * scale * 2) / 2
         for btn in scopeButtons {
-            btn.isActiveScope = (btn.scopeId == activeScope)
+            let isActive = (btn.tag == idx)
+            btn.isBordered = true
+            btn.showsBorderOnlyWhileMouseInside = !isActive
+            btn.attributedTitle = NSAttributedString(
+                string: Self.scopeTitles[btn.tag],
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: fontSize, weight: isActive ? .semibold : .regular),
+                    .foregroundColor: isActive ? NSColor.labelColor : NSColor.secondaryLabelColor,
+                ]
+            )
         }
     }
 
@@ -1584,6 +1516,7 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
 
     private func showToast(_ text: String, tone: String) {
         guard let toastLabel else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
         toastTimer?.invalidate()
         toastLabel.stringValue = text
         toastLabel.textColor = semanticColor(for: tone)
