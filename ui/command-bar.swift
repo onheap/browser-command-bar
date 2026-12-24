@@ -186,20 +186,34 @@ private final class SurfaceEffectView: NSVisualEffectView {
     private func updateTint() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let isDark = self.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            // Clean bright frosted white in Light Mode, rich frosted slate in Dark Mode
+            // Clean bright frosted white in Light Mode, rich frosted charcoal in Dark Mode
             self.tintLayer.backgroundColor = isDark
-                ? NSColor.windowBackgroundColor.withAlphaComponent(0.45).cgColor
+                ? NSColor(calibratedWhite: 0.10, alpha: 0.68).cgColor
                 : NSColor.white.withAlphaComponent(0.62).cgColor
         }
     }
 }
 
 private final class SearchBoxView: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateColors()
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            self.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.75).cgColor
-            self.layer?.borderColor = NSColor.separatorColor.cgColor
+            let isDark = self.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            self.layer?.backgroundColor = isDark
+                ? NSColor.white.withAlphaComponent(0.08).cgColor
+                : NSColor.textBackgroundColor.withAlphaComponent(0.75).cgColor
+            self.layer?.borderColor = isDark
+                ? NSColor.white.withAlphaComponent(0.14).cgColor
+                : NSColor.separatorColor.cgColor
         }
     }
 }
@@ -254,8 +268,11 @@ private final class ScopePillButton: NSButton {
     private func updateStyle() {
         let fontSize = round(12 * uiScale * 2) / 2
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            let isDark = self.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             if self.isActiveScope {
-                self.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+                self.layer?.backgroundColor = isDark
+                    ? NSColor.white.withAlphaComponent(0.15).cgColor
+                    : NSColor.quaternaryLabelColor.cgColor
                 self.attributedTitle = NSAttributedString(
                     string: self.title,
                     attributes: [
@@ -484,6 +501,7 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         instanceGuard.claimExclusiveInstance()
+        applyConfiguredAppearance()
         setupSignalHandlers()
         setupWorkspaceObservers()
         // Spawn Node bridge BEFORE building UI so Node startup overlaps AppKit window creation
@@ -492,6 +510,20 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         loadInitialSnapshotIfAvailable(forBundleId: currentFocusedApp)
         installKeyMonitor()
         presentPanel()
+    }
+
+    private func applyConfiguredAppearance() {
+        let mode = (ProcessInfo.processInfo.environment["panel_theme"] ?? "auto")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        switch mode {
+        case "dark":
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light":
+            NSApp.appearance = NSAppearance(named: .aqua)
+        default:
+            NSApp.appearance = nil
+        }
     }
 
     private func presentPanel() {
@@ -854,10 +886,7 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         searchBox.wantsLayer = true
         searchBox.layer?.cornerRadius = 8
         searchBox.layer?.borderWidth = 1
-        searchBox.effectiveAppearance.performAsCurrentDrawingAppearance {
-            searchBox.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.75).cgColor
-            searchBox.layer?.borderColor = NSColor.separatorColor.cgColor
-        }
+        searchBox.updateColors()
 
         magView = NSImageView()
         magView.translatesAutoresizingMaskIntoConstraints = false

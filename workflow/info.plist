@@ -552,7 +552,7 @@ exec "$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
 				<string>CACHE_DIR="${alfred_workflow_cache:-$HOME/Library/Caches/com.keyao.chrome-command-bar}"
 if [ -x ./bin/command-bar ] &amp;&amp; [ -f "$CACHE_DIR/command-bar.pid" ] &amp;&amp; [ -f "$CACHE_DIR/command-bar.stamp" ]; then
   BIN_MTIME="$(/usr/bin/stat -f %m ./bin/command-bar 2&gt;/dev/null || echo 0)"
-  STAMP="$BIN_MTIME:${default_search_engine:-}:${default_open_mode:-}:${enable_menu_commands:-}:${show_favicons:-}:${strip_tracking_params:-}:${history_limit:-}:${node_path:-}"
+  STAMP="$BIN_MTIME:${panel_theme:-}:${default_search_engine:-}:${default_open_mode:-}:${enable_menu_commands:-}:${show_favicons:-}:${strip_tracking_params:-}:${history_limit:-}:${node_path:-}"
   read -r OLD_PID &lt; "$CACHE_DIR/command-bar.pid" 2&gt;/dev/null || OLD_PID=""
   read -r OLD_STAMP &lt; "$CACHE_DIR/command-bar.stamp" 2&gt;/dev/null || OLD_STAMP=""
   case "$OLD_PID" in
@@ -778,6 +778,36 @@ Shortcuts (Arc Panel):
 			<string>popupbutton</string>
 			<key>variable</key>
 			<string>ui_mode</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>auto</string>
+				<key>pairs</key>
+				<array>
+					<array>
+						<string>Auto (Follow macOS)</string>
+						<string>auto</string>
+					</array>
+					<array>
+						<string>Dark</string>
+						<string>dark</string>
+					</array>
+					<array>
+						<string>Light</string>
+						<string>light</string>
+					</array>
+				</array>
+			</dict>
+			<key>description</key>
+			<string>Color theme for the native Arc Command Bar panel (Auto follows macOS Light/Dark Mode automatically).</string>
+			<key>label</key>
+			<string>Panel Appearance</string>
+			<key>type</key>
+			<string>popupbutton</string>
+			<key>variable</key>
+			<string>panel_theme</string>
 		</dict>
 		<dict>
 			<key>config</key>

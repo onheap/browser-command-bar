@@ -55,7 +55,7 @@ fi
 
 # 2. Warm-wake fast path: if warm process is running with matching build + config stamp, send SIGUSR1 (< 1ms!)
 BIN_MTIME="$(/usr/bin/stat -f %m "$BIN_PATH" 2>/dev/null || echo 0)"
-STAMP="$BIN_MTIME:${default_search_engine:-}:${default_open_mode:-}:${enable_menu_commands:-}:${show_favicons:-}:${strip_tracking_params:-}:${history_limit:-}:${node_path:-}"
+STAMP="$BIN_MTIME:${panel_theme:-}:${default_search_engine:-}:${default_open_mode:-}:${enable_menu_commands:-}:${show_favicons:-}:${strip_tracking_params:-}:${history_limit:-}:${node_path:-}"
 PID_FILE="$CACHE_DIR/command-bar.pid"
 STAMP_FILE="$CACHE_DIR/command-bar.stamp"
 
