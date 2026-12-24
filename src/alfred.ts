@@ -41,6 +41,8 @@ export interface AlfredItem {
 export interface AlfredResponse {
   rerun?: number;
   skipknowledge?: boolean;
+  strictmods?: boolean;
+  iconresize?: "fit" | "fill" | "stretch" | "centre";
   items: AlfredItem[];
 }
 
@@ -310,6 +312,8 @@ export function buildAlfredItems(
   return {
     ...(hasOpenTabs ? { rerun: rerunInterval } : {}),
     skipknowledge: true,
+    strictmods: true,
+    iconresize: "fit",
     items,
   };
 }

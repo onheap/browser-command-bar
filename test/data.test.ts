@@ -281,6 +281,8 @@ describe("Chrome data helpers", () => {
     assert.equal(response.items[1]?.title, "github.com/onheap");
     assert.equal(response.items[1]?.quicklookurl, "https://github.com/onheap");
     assert.equal(response.rerun, 0.35);
+    assert.equal(response.strictmods, true);
+    assert.equal(response.iconresize, "fit");
 
     const fast = buildAlfredItems(
       [
