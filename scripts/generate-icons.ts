@@ -67,8 +67,11 @@ function renderIcon(spec, outPath) {
   $.NSGraphicsContext.setCurrentContext(ctx);
   ctx.imageInterpolation = $.NSImageInterpolationHigh;
 
-  const rect = $.NSMakeRect(6, 6, size - 12, size - 12);
-  const badgePath = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(rect, 28, 28);
+  const isWorkflowIcon = spec.name === "workflow-icon";
+  const inset = isWorkflowIcon ? 6 : 30;
+  const radius = isWorkflowIcon ? 28 : 16;
+  const rect = $.NSMakeRect(inset, inset, size - inset * 2, size - inset * 2);
+  const badgePath = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(rect, radius, radius);
 
   const base = colorFromHex(spec.bgHex);
   const topColor = base.blendedColorWithFractionOfColor(0.14, $.NSColor.whiteColor) || base;
@@ -79,12 +82,13 @@ function renderIcon(spec, outPath) {
   const rawSym = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription(spec.symbol, $());
   if (rawSym && !rawSym.isNil()) {
     const fg = colorFromHex(spec.fgHex || "#FFFFFF");
-    const sizeCfg = $.NSImageSymbolConfiguration.configurationWithPointSizeWeight(54, $.NSFontWeightSemibold);
+    const pointSize = isWorkflowIcon ? 54 : 32;
+    const sizeCfg = $.NSImageSymbolConfiguration.configurationWithPointSizeWeight(pointSize, $.NSFontWeightSemibold);
     const colorCfg = $.NSImageSymbolConfiguration.configurationWithPaletteColors($.NSArray.arrayWithObject(fg));
     const fullCfg = sizeCfg.configurationByApplyingConfiguration(colorCfg);
     const sym = rawSym.imageWithSymbolConfiguration(fullCfg);
     const symSize = sym.size;
-    const maxDim = 68.0;
+    const maxDim = isWorkflowIcon ? 68.0 : 40.0;
     const scale = Math.min(maxDim / Math.max(symSize.width, 1), maxDim / Math.max(symSize.height, 1), 1.25);
     const drawW = symSize.width * scale;
     const drawH = symSize.height * scale;
