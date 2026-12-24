@@ -19,11 +19,16 @@ export type ActionPayload =
     }
   | { type: "copy-text"; text: string };
 
+export interface AlfredIcon {
+  path: string;
+  resize?: "fit" | "fill" | "stretch" | "centre";
+}
+
 export interface AlfredMod {
   valid?: boolean;
   arg?: string;
   subtitle?: string;
-  icon?: { path: string };
+  icon?: AlfredIcon;
 }
 
 export interface AlfredItem {
@@ -34,7 +39,7 @@ export interface AlfredItem {
   valid?: boolean;
   autocomplete?: string;
   quicklookurl?: string;
-  icon?: { path: string };
+  icon?: AlfredIcon;
   mods?: Partial<Record<"cmd" | "alt" | "ctrl" | "shift", AlfredMod>>;
 }
 
@@ -63,9 +68,12 @@ function webIcon(
   url: string,
   favicons: FaviconResolver | null,
   fallbackName: string,
-): { path: string } {
+): AlfredIcon {
   const resolved = favicons?.resolve(url);
-  if (resolved) return { path: resolved };
+  if (resolved) {
+    const isSmall = resolved.endsWith("@2x.png") || resolved.endsWith(".1x.png");
+    return isSmall ? { path: resolved, resize: "centre" } : { path: resolved };
+  }
   return assetIcon(fallbackName);
 }
 

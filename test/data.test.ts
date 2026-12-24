@@ -399,14 +399,25 @@ describe("Chrome data helpers", () => {
       insMap.run("https://huge-png.test/", 4);
       insBmp.run(4, hugePng, 64);
 
+      // Subpage has tiny 16px icon while origin has hi-res 128px icon — should pick 128px
+      insMap.run("https://hires.example/search?q=1", 5);
+      insBmp.run(5, validPng, 16);
+      insMap.run("https://hires.example/", 6);
+      insBmp.run(6, validPng, 128);
+
       db.close();
 
       const resolver = new FaviconResolver(profileDir, cacheDir, "chrome");
       try {
-        // Origin range query matches https://github.com/org/repo for another path on github.com
+        // Origin range query matches https://github.com/org/repo (32px -> @2x.png for crisp Retina)
         const ghIcon = resolver.resolve("https://github.com/onheap/browser-command-bar");
         assert.ok(ghIcon && fs.existsSync(ghIcon));
+        assert.ok(ghIcon.endsWith("@2x.png"));
         assert.equal(fs.statSync(ghIcon).mode & 0o777, 0o600);
+
+        // Prefers 128px origin icon over 16px subpage icon -> saved as full-res .png
+        const hiRes = resolver.resolve("https://hires.example/search?q=1");
+        assert.ok(hiRes && hiRes.endsWith("hires.example.png"));
 
         // Rejects non-PNG, >256KB PNG, non-HTTP schemes, and unknown hosts
         assert.equal(resolver.resolve("https://bad-png.test/page"), null);
