@@ -89,6 +89,40 @@ function main(): void {
     copyDir(path.join(ROOT_DIR, "config"), path.join(stageDir, "config"));
     copyDir(path.join(ROOT_DIR, "src"), path.join(stageDir, "src"));
     copyDir(path.join(ROOT_DIR, "assets"), path.join(stageDir, "assets"));
+    copyDir(path.join(ROOT_DIR, "ui"), path.join(stageDir, "ui"));
+
+    const stagedScriptsDir = path.join(stageDir, "scripts");
+    fs.mkdirSync(stagedScriptsDir, { recursive: true });
+    const launchSrc = path.join(ROOT_DIR, "scripts", "launch-panel.sh");
+    const launchDest = path.join(stagedScriptsDir, "launch-panel.sh");
+    fs.copyFileSync(launchSrc, launchDest);
+    fs.chmodSync(launchDest, 0o755);
+
+    const noBinary = process.argv.includes("--no-binary");
+    if (!noBinary) {
+      const binDir = path.join(ROOT_DIR, "bin");
+      const binPath = path.join(binDir, "command-bar");
+      const swiftSrc = path.join(ROOT_DIR, "ui", "command-bar.swift");
+      const moduleCacheDir = path.join(os.tmpdir(), `ccb-swift-module-cache-${os.userInfo().uid}`);
+      fs.mkdirSync(binDir, { recursive: true });
+      fs.mkdirSync(moduleCacheDir, { recursive: true, mode: 0o700 });
+      const swiftArgs = [
+        "-O",
+        "-module-cache-path",
+        moduleCacheDir,
+        swiftSrc,
+        "-o",
+        binPath,
+        "-framework",
+        "AppKit",
+      ];
+      execFileSync("/usr/bin/swiftc", swiftArgs, { stdio: "inherit" });
+      const stagedBinDir = path.join(stageDir, "bin");
+      fs.mkdirSync(stagedBinDir, { recursive: true });
+      const stagedBin = path.join(stagedBinDir, "command-bar");
+      fs.copyFileSync(binPath, stagedBin);
+      fs.chmodSync(stagedBin, 0o755);
+    }
 
     execFileSync("/usr/bin/zip", ["-qr", OUT_FILE, "."], {
       cwd: stageDir,

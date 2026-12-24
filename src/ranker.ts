@@ -117,25 +117,38 @@ export interface UrlParts {
   cleanUrl: string;
 }
 
-export function parseUrlParts(rawUrl: string): UrlParts {
+const MAX_URL_PARTS_CACHE = 4000;
+const urlPartsCache = new Map<string, UrlParts>();
+
+function parseUrlParts(rawUrl: string): UrlParts {
+  const cached = urlPartsCache.get(rawUrl);
+  if (cached) return cached;
+
+  let parts: UrlParts;
   try {
     const u = new URL(rawUrl);
     const host = u.hostname.toLowerCase().replace(/^www\./, "");
     const pathname = u.pathname.replace(/\/+$/, "");
     const cleanUrl = pathname ? `${host}${pathname}` : host;
     const normalized = `${u.protocol}//${host}${u.port ? `:${u.port}` : ""}${pathname}${u.search}`;
-    return { normalized, host, cleanUrl };
+    parts = { normalized, host, cleanUrl };
   } catch {
     const clean = rawUrl.trim().toLowerCase().replace(/\/+$/, "");
-    return { normalized: clean, host: "", cleanUrl: clean };
+    parts = { normalized: clean, host: "", cleanUrl: clean };
   }
+
+  if (urlPartsCache.size >= MAX_URL_PARTS_CACHE) {
+    urlPartsCache.clear();
+  }
+  urlPartsCache.set(rawUrl, parts);
+  return parts;
 }
 
 export function normalizeUrl(rawUrl: string): string {
   return parseUrlParts(rawUrl).normalized;
 }
 
-export function scoreTextMatch(
+function scoreTextMatch(
   query: string,
   text: string,
   options: { allowWordFuzzy?: boolean } = {},
@@ -147,21 +160,21 @@ export function scoreTextMatch(
   if (t === q) return 100;
   if (t.startsWith(q)) return 88;
 
-  // Word-boundary exact or prefix match (e.g. "win" in "Duplicate Window")
-  const words = t.split(/[\s\-_/.:?=&]+/).filter(Boolean);
-  for (let i = 0; i < words.length; i++) {
-    if (words[i] === q) return 84 - Math.min(i * 2, 10);
-    if (words[i].startsWith(q)) return 76 - Math.min(i * 2, 10);
-  }
-
   const idx = t.indexOf(q);
   if (idx !== -1) {
+    // Word-boundary exact or prefix match (e.g. "win" in "Duplicate Window")
+    const words = t.split(/[\s\-_/.:?=&]+/).filter(Boolean);
+    for (let i = 0; i < words.length; i++) {
+      if (words[i] === q) return 84 - Math.min(i * 2, 10);
+      if (words[i].startsWith(q)) return 76 - Math.min(i * 2, 10);
+    }
     return Math.max(48, 64 - Math.min(idx, 16));
   }
 
   // Tight single-word subsequence fuzzy match (handles typos like "canry" -> "canary"
   // without matching scattered letters across unrelated words or tracking URLs).
   if (options.allowWordFuzzy !== false && !q.includes(" ") && q.length >= 3) {
+    const words = t.split(/[\s\-_/.:?=&]+/).filter(Boolean);
     let bestWordFuzzy = 0;
     for (const word of words) {
       if (word.length < q.length || word.length > q.length * 2 + 2) continue;
@@ -250,21 +263,17 @@ function buildOpenTabBookmarkSet(
   const set = new Set<string>();
   if (tabs.length === 0 || bookmarks.length === 0) return set;
 
-  const tabHosts: string[] = [];
   const seenHosts = new Set<string>();
   for (const t of tabs) {
     const h = parseUrlParts(t.url).host;
-    if (h && !seenHosts.has(h)) {
-      seenHosts.add(h);
-      tabHosts.push(h);
-    }
+    if (h) seenHosts.add(h);
   }
-  if (tabHosts.length === 0) return set;
+  if (seenHosts.size === 0) return set;
 
   for (const b of bookmarks) {
-    const lower = b.url.toLowerCase();
-    if (tabHosts.some((h) => lower.includes(h))) {
-      set.add(normalizeUrl(b.url));
+    const parts = parseUrlParts(b.url);
+    if (parts.host && seenHosts.has(parts.host)) {
+      set.add(parts.normalized);
     }
   }
   return set;

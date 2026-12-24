@@ -12,7 +12,32 @@
 		<array>
 			<dict>
 				<key>destinationuid</key>
+				<string>A1B2C3D4-1000-4000-8000-000000000013</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>A1B2C3D4-1000-4000-8000-000000000013</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
 				<string>A1B2C3D4-1000-4000-8000-000000000002</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>sourceoutputuid</key>
+				<string>A1B2C3D4-1000-4000-8000-00000000013A</string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+			<dict>
+				<key>destinationuid</key>
+				<string>A1B2C3D4-1000-4000-8000-000000000012</string>
 				<key>modifiers</key>
 				<integer>0</integer>
 				<key>modifiersubtext</key>
@@ -516,49 +541,136 @@ exec "$NODE_BIN" --no-warnings src/action.ts --copy-current-url</string>
 			<key>version</key>
 			<integer>1</integer>
 		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>concurrently</key>
+				<true/>
+				<key>escaping</key>
+				<integer>102</integer>
+				<key>script</key>
+				<string>CACHE_DIR="${alfred_workflow_cache:-$HOME/Library/Caches/com.keyao.chrome-command-bar}"
+if [ -x ./bin/command-bar ] &amp;&amp; [ -f "$CACHE_DIR/command-bar.pid" ] &amp;&amp; [ -f "$CACHE_DIR/command-bar.stamp" ]; then
+  BIN_MTIME="$(/usr/bin/stat -f %m ./bin/command-bar 2&gt;/dev/null || echo 0)"
+  STAMP="$BIN_MTIME:${default_search_engine:-}:${default_open_mode:-}:${enable_menu_commands:-}:${show_favicons:-}:${strip_tracking_params:-}:${history_limit:-}:${node_path:-}"
+  read -r OLD_PID &lt; "$CACHE_DIR/command-bar.pid" 2&gt;/dev/null || OLD_PID=""
+  read -r OLD_STAMP &lt; "$CACHE_DIR/command-bar.stamp" 2&gt;/dev/null || OLD_STAMP=""
+  case "$OLD_PID" in
+    ''|*[!0-9]*|0) ;;
+    *)
+      if [ "$OLD_STAMP" = "$STAMP" ] &amp;&amp; kill -0 "$OLD_PID" 2&gt;/dev/null; then
+        case "$(/bin/ps -p "$OLD_PID" -o comm= 2&gt;/dev/null || true)" in
+          */command-bar|*/command-bar-*|command-bar|command-bar-*)
+            umask 077
+            printf '%s\n' "${focused_app:-}" &gt; "$CACHE_DIR/wake-app.$$.tmp"
+            mv -f "$CACHE_DIR/wake-app.$$.tmp" "$CACHE_DIR/wake-app"
+            if kill -USR1 "$OLD_PID" 2&gt;/dev/null; then
+              exit 0
+            fi
+            ;;
+        esac
+      fi
+      ;;
+  esac
+fi
+exec ./scripts/launch-panel.sh</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>type</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>A1B2C3D4-1000-4000-8000-000000000012</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>conditions</key>
+				<array>
+					<dict>
+						<key>inputstring</key>
+						<string>{var:ui_mode}</string>
+						<key>matchcasesensitive</key>
+						<false/>
+						<key>matchmode</key>
+						<integer>0</integer>
+						<key>matchstring</key>
+						<string>classic</string>
+						<key>outputlabel</key>
+						<string>Classic Alfred List</string>
+						<key>uid</key>
+						<string>A1B2C3D4-1000-4000-8000-00000000013A</string>
+					</dict>
+				</array>
+				<key>elselabel</key>
+				<string>Arc Panel (Native)</string>
+				<key>hideelse</key>
+				<false/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.utility.conditional</string>
+			<key>uid</key>
+			<string>A1B2C3D4-1000-4000-8000-000000000013</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
 	</array>
 	<key>readme</key>
-	<string>Chrome Command Bar (Arc-inspired) for Alfred 6
+	<string>Chrome Command Bar (Arc-inspired) for Alfred 5 &amp; 6
 
 Setup:
 1. Double-click the top Hotkey node and press Option+X (Meta+X) to open the Command Bar.
-2. Double-click the middle Hotkey node and press Cmd+Shift+C to copy the current tab URL.
-3. Double-click the bottom Hotkey node and press Option+S to toggle Chrome's vertical sidebar.
+2. Type `cb` globally in Alfred to use the classic Alfred Script Filter list anytime.
+3. Double-click the middle Hotkey node and press Cmd+Shift+C to copy the current tab URL.
+4. Double-click the bottom Hotkey node and press Option+S to toggle Chrome's vertical sidebar.
    All triggers are pre-scoped to Chrome browsers.
-4. Click "Configure Workflow..." in Alfred to customize your default search engine,
-   open-in-new-tab behavior, favicons, history limit, global keyword, and optional Node.js Path.
-5. When prompted on first use, allow Alfred under:
+5. Click "Configure Workflow..." in Alfred to switch UI Mode (Arc Panel vs Classic Alfred List)
+   and customize search engine, open-in-new-tab behavior, favicons, history limit, and Node.js Path.
+6. When prompted on first use, allow Alfred under:
    - System Settings &gt; Privacy &amp; Security &gt; Automation (for Chrome control)
    - System Settings &gt; Privacy &amp; Security &gt; Accessibility (for Sidebar, Pin, Mute, DevTools, Zoom)
 
-Modifier Keys:
+Shortcuts (Arc Panel):
 - Enter: Switch to tab / Open URL / Run command
-- Cmd+Enter: Copy URL (keeps Command Bar open + notification)
-- Opt+Enter: Close open tab (keeps open + notification) / Open URL in Incognito
+- Opt+Enter (or Cmd+W): Close open tab in-place (instant refresh + inline toast)
+- Cmd+Enter: Copy clean URL (inline toast, stays open)
 - Ctrl+Enter: Toggle open in current tab vs new tab
-- Shift / Cmd+Y: Quick Look URL preview</string>
+- Shift+Enter: Open duplicate of open tab in new tab
+- Up/Down or Ctrl+P/Ctrl+N: Move selection
+- Tab / Shift+Tab (or Cmd+1..5): Cycle or jump scope tabs (All / Tabs / Bookmarks / History / Commands)
+- Esc (or Option+X again): Close panel</string>
 	<key>uidata</key>
 	<dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000001</key>
 		<dict>
+			<key>note</key>
+			<string>Open Command Bar UI (Option+X)</string>
 			<key>xpos</key>
 			<integer>60</integer>
 			<key>ypos</key>
-			<integer>120</integer>
+			<integer>40</integer>
 		</dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000002</key>
 		<dict>
+			<key>note</key>
+			<string>Classic Script Filter Fallback (cb)</string>
 			<key>xpos</key>
 			<integer>290</integer>
 			<key>ypos</key>
-			<integer>120</integer>
+			<integer>180</integer>
 		</dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000003</key>
 		<dict>
 			<key>xpos</key>
 			<integer>530</integer>
 			<key>ypos</key>
-			<integer>120</integer>
+			<integer>180</integer>
 		</dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000004</key>
 		<dict>
@@ -567,42 +679,42 @@ Modifier Keys:
 			<key>xpos</key>
 			<integer>60</integer>
 			<key>ypos</key>
-			<integer>290</integer>
+			<integer>340</integer>
 		</dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000005</key>
 		<dict>
 			<key>xpos</key>
 			<integer>290</integer>
 			<key>ypos</key>
-			<integer>290</integer>
+			<integer>340</integer>
 		</dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000006</key>
 		<dict>
 			<key>xpos</key>
 			<integer>530</integer>
 			<key>ypos</key>
-			<integer>290</integer>
+			<integer>340</integer>
 		</dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000007</key>
 		<dict>
 			<key>xpos</key>
 			<integer>730</integer>
 			<key>ypos</key>
-			<integer>140</integer>
+			<integer>200</integer>
 		</dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000008</key>
 		<dict>
 			<key>xpos</key>
 			<integer>910</integer>
 			<key>ypos</key>
-			<integer>210</integer>
+			<integer>270</integer>
 		</dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000009</key>
 		<dict>
 			<key>xpos</key>
 			<integer>910</integer>
 			<key>ypos</key>
-			<integer>90</integer>
+			<integer>150</integer>
 		</dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000010</key>
 		<dict>
@@ -611,18 +723,62 @@ Modifier Keys:
 			<key>xpos</key>
 			<integer>60</integer>
 			<key>ypos</key>
-			<integer>460</integer>
+			<integer>500</integer>
 		</dict>
 		<key>A1B2C3D4-1000-4000-8000-000000000011</key>
 		<dict>
 			<key>xpos</key>
 			<integer>290</integer>
 			<key>ypos</key>
-			<integer>460</integer>
+			<integer>500</integer>
+		</dict>
+		<key>A1B2C3D4-1000-4000-8000-000000000012</key>
+		<dict>
+			<key>note</key>
+			<string>Launch Native Arc Command Bar Panel</string>
+			<key>xpos</key>
+			<integer>420</integer>
+			<key>ypos</key>
+			<integer>40</integer>
+		</dict>
+		<key>A1B2C3D4-1000-4000-8000-000000000013</key>
+		<dict>
+			<key>note</key>
+			<string>UI Mode Router</string>
+			<key>xpos</key>
+			<integer>230</integer>
+			<key>ypos</key>
+			<integer>70</integer>
 		</dict>
 	</dict>
 	<key>userconfigurationconfig</key>
 	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>native</string>
+				<key>pairs</key>
+				<array>
+					<array>
+						<string>Arc Panel (Native)</string>
+						<string>native</string>
+					</array>
+					<array>
+						<string>Classic Alfred List</string>
+						<string>classic</string>
+					</array>
+				</array>
+			</dict>
+			<key>description</key>
+			<string>Choose between the compact native Arc-style floating panel (with scope tabs, colors, and inline toasts) or the classic Alfred Script Filter list on Option+X.</string>
+			<key>label</key>
+			<string>UI Mode (Option+X)</string>
+			<key>type</key>
+			<string>popupbutton</string>
+			<key>variable</key>
+			<string>ui_mode</string>
+		</dict>
 		<dict>
 			<key>config</key>
 			<dict>
@@ -811,7 +967,7 @@ Modifier Keys:
 	<key>variablesdontexport</key>
 	<array/>
 	<key>version</key>
-	<string>1.5.0</string>
+	<string>1.6.0</string>
 	<key>webaddress</key>
 	<string>https://github.com/onheap/browser-command-bar</string>
 </dict>

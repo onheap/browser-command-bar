@@ -9,7 +9,7 @@ import {
   getBrowserDataDir,
   type ChromiumBrowser,
 } from "../config/browsers.ts";
-import type { BrowserCommand } from "../config/commands.ts";
+import type { BrowserCommand, KeyChord } from "../config/commands.ts";
 
 export interface OpenTab {
   windowId: number;
@@ -20,6 +20,7 @@ export interface OpenTab {
   url: string;
   isActive: boolean;
   isFrontWindow: boolean;
+  isIncognito?: boolean;
 }
 
 export interface FocusedBrowserState {
@@ -118,6 +119,52 @@ export function formatMarkdownLink(title: string, url: string): string {
   return `[${safeTitle}](${safeUrl})`;
 }
 
+export function shortDisplayUrl(rawUrl: string, maxLen = 78): string {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.replace(/^www\./, "");
+    const rest = (u.pathname === "/" ? "" : u.pathname) + u.search;
+    return sanitizeDisplayText(`${host}${rest}`, maxLen);
+  } catch {
+    return sanitizeDisplayText(rawUrl, maxLen);
+  }
+}
+
+export function formatRelativeTime(ms: number, nowMs: number): string {
+  if (!ms || ms <= 0) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days}d ago`;
+  return `${Math.floor(days / 30)}mo ago`;
+}
+
+let privateWriteSeq = 0;
+
+export function atomicWritePrivateFile(dest: string, content: string | Uint8Array): void {
+  const tmp = `${dest}.${process.pid}.${++privateWriteSeq}.tmp`;
+  try {
+    if (typeof content === "string") {
+      fs.writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    } else {
+      fs.writeFileSync(tmp, content, { mode: 0o600, flag: "wx" });
+    }
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, dest);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+}
+
 let memoizedCacheDirKey: string | null = null;
 let memoizedCacheDir: string | null = null;
 
@@ -126,8 +173,8 @@ export function getCacheDir(): string {
   if (memoizedCacheDir && memoizedCacheDirKey === envDir) {
     return memoizedCacheDir;
   }
-  const uid = os.userInfo().uid;
-  const dir = envDir || path.join(os.tmpdir(), `chrome-command-bar-cache-${uid}`);
+  const dir =
+    envDir || path.join(os.homedir(), "Library", "Caches", "com.keyao.chrome-command-bar");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
     fs.chmodSync(dir, 0o700);
@@ -173,48 +220,77 @@ function getLastBrowserId(): string | undefined {
   }
 }
 
+let lastSavedBrowserId: string | null = null;
+
 function saveLastBrowserId(browserId: string): void {
+  if (lastSavedBrowserId === browserId) return;
   try {
     const file = path.join(getCacheDir(), "last-browser.txt");
-    fs.writeFileSync(file, browserId, { encoding: "utf8", mode: 0o600 });
+    atomicWritePrivateFile(file, browserId);
+    lastSavedBrowserId = browserId;
   } catch {
     // non-fatal
   }
 }
 
+const profileDirCache = new Map<string, { stamp: string; dirName: string }>();
+
 /**
  * Reads Chrome's Local State JSON to find the last used profile directory
  * (e.g. "Default" or "Profile 1"), rejecting path-traversal values.
+ * Memoized by file mtime+size so warm wakes don't re-parse 500KB-2MB Local State JSON.
  */
-export function getActiveProfileDirName(browser: ChromiumBrowser): string {
+function getActiveProfileDirName(browser: ChromiumBrowser): string {
   try {
     const localStatePath = path.join(getBrowserDataDir(browser), "Local State");
+    const st = fs.statSync(localStatePath);
+    const stamp = `${st.mtimeMs}:${st.size}`;
+    const cached = profileDirCache.get(localStatePath);
+    if (cached && cached.stamp === stamp) {
+      return cached.dirName;
+    }
     const raw = fs.readFileSync(localStatePath, "utf8");
     const parsed = JSON.parse(raw) as { profile?: { last_used?: string } };
     const candidate = (parsed.profile?.last_used || "").trim();
-    if (
+    const resolved =
       !candidate ||
       candidate === "." ||
       candidate === ".." ||
       candidate.includes("\0") ||
       path.basename(candidate) !== candidate
-    ) {
-      return "Default";
-    }
-    return candidate;
+        ? "Default"
+        : candidate;
+    profileDirCache.set(localStatePath, { stamp, dirName: resolved });
+    return resolved;
   } catch {
     return "Default";
   }
 }
 
 const JXA_EXTRACT_TABS_HELPER = `
+function pushWindowTabs(tabs, winId, winIndex, activeIdx, isIncognito, titles, urls, tabIds) {
+  for (let ti = 0; ti < urls.length; ti++) {
+    const tabIndex = ti + 1;
+    tabs.push({
+      windowId: winId,
+      windowIndex: winIndex,
+      tabId: Number(tabIds[ti] || 0),
+      tabIndex: tabIndex,
+      title: String(titles[ti] || "").slice(0, 256),
+      url: String(urls[ti] || ""),
+      isActive: tabIndex === activeIdx,
+      isFrontWindow: winIndex === 1,
+      isIncognito: isIncognito
+    });
+  }
+}
 function extractTabs(app) {
   const tabs = [];
   try {
     const wins = app.windows();
     if (wins.length === 0) return tabs;
 
-    // Fast bulk path: 6 Apple Events total regardless of how many windows are open
+    // Fast bulk path: 7 Apple Events total regardless of how many windows are open
     try {
       const winIds = app.windows.id();
       const winIndices = app.windows.index();
@@ -223,27 +299,20 @@ function extractTabs(app) {
       const allUrls = app.windows.tabs.url();
       let allTabIds = null;
       try { allTabIds = app.windows.tabs.id(); } catch (e) {}
+      let winModes = null;
+      try { winModes = app.windows.mode(); } catch (e) {}
 
       for (let wi = 0; wi < allUrls.length; wi++) {
-        const winId = Number(winIds[wi] || 0);
-        const winIndex = Number(winIndices[wi] || (wi + 1));
-        const activeIdx = Number(activeIndices[wi] || 1);
-        const titles = allTitles[wi] || [];
-        const urls = allUrls[wi] || [];
-        const tabIds = (allTabIds && allTabIds[wi]) ? allTabIds[wi] : [];
-        for (let ti = 0; ti < urls.length; ti++) {
-          const tabIndex = ti + 1;
-          tabs.push({
-            windowId: winId,
-            windowIndex: winIndex,
-            tabId: Number(tabIds[ti] || 0),
-            tabIndex: tabIndex,
-            title: String(titles[ti] || "").slice(0, 256),
-            url: String(urls[ti] || ""),
-            isActive: tabIndex === activeIdx,
-            isFrontWindow: winIndex === 1
-          });
-        }
+        pushWindowTabs(
+          tabs,
+          Number(winIds[wi] || 0),
+          Number(winIndices[wi] || (wi + 1)),
+          Number(activeIndices[wi] || 1),
+          winModes ? String(winModes[wi] || "") === "incognito" : false,
+          allTitles[wi] || [],
+          allUrls[wi] || [],
+          (allTabIds && allTabIds[wi]) ? allTabIds[wi] : []
+        );
       }
       return tabs;
     } catch (bulkErr) {
@@ -253,35 +322,22 @@ function extractTabs(app) {
     // Fallback per-window path
     for (let wi = 0; wi < wins.length; wi++) {
       const w = wins[wi];
-      let winId = 0;
-      let winIndex = wi + 1;
-      let activeIdx = 1;
-      let tabIds = [];
-      let titles = [];
-      let urls = [];
       try {
-        winId = Number(w.id());
-        winIndex = Number(w.index());
-        activeIdx = Number(w.activeTabIndex());
-        titles = w.tabs.title();
-        urls = w.tabs.url();
+        let isIncognito = false;
+        let tabIds = [];
+        try { isIncognito = String(w.mode() || "") === "incognito"; } catch (e) {}
         try { tabIds = w.tabs.id(); } catch (e) {}
-      } catch (e) {
-        continue;
-      }
-      for (let ti = 0; ti < urls.length; ti++) {
-        const tabIndex = ti + 1;
-        tabs.push({
-          windowId: winId,
-          windowIndex: winIndex,
-          tabId: Number(tabIds[ti] || 0),
-          tabIndex: tabIndex,
-          title: String(titles[ti] || "").slice(0, 256),
-          url: String(urls[ti] || ""),
-          isActive: tabIndex === activeIdx,
-          isFrontWindow: winIndex === 1
-        });
-      }
+        pushWindowTabs(
+          tabs,
+          Number(w.id()),
+          Number(w.index()),
+          Number(w.activeTabIndex()),
+          isIncognito,
+          w.tabs.title(),
+          w.tabs.url(),
+          tabIds
+        );
+      } catch (e) {}
     }
   } catch (e) {}
   return tabs;
@@ -582,6 +638,7 @@ function run(argv) {
   const app = Application(appName);
   const wins = app.windows();
   let targetTitle = "";
+  let needsWindowRaise = false;
   for (let i = 0; i < wins.length; i++) {
     const w = wins[i];
     if (Number(w.id()) === targetWinId) {
@@ -601,19 +658,24 @@ function run(argv) {
         } catch (e) {}
       }
       if (resolvedIdx >= 1 && resolvedIdx <= w.tabs.length) {
+        let wasFront = false;
+        try { wasFront = Number(w.index()) === 1; } catch (e) {}
         w.activeTabIndex = resolvedIdx;
-        w.index = 1;
-        try {
-          targetTitle = String(w.activeTab().title() || "");
-        } catch (e) {}
+        if (!wasFront) {
+          w.index = 1;
+          needsWindowRaise = true;
+          try {
+            targetTitle = String(w.activeTab().title() || "");
+          } catch (e) {}
+        }
       }
       break;
     }
   }
   app.activate();
 
-  // Raise exact window across multi-window Chrome instances if Accessibility is enabled.
-  if (targetTitle) {
+  // Only incur System Events AX window scan when switching to a background Chrome window.
+  if (needsWindowRaise && targetTitle) {
     raiseWindowByTitle(Application("System Events"), bundleId, appName, targetTitle);
   }
 }
@@ -694,17 +756,18 @@ function run(argv) {
   const incognito = argv[3] === "1";
   const reuseExisting = argv[4] === "1";
   const app = Application(appName);
-  app.activate();
 
   if (incognito) {
     const w = app.Window({ mode: "incognito" }).make();
     w.tabs[0].url = url;
+    app.activate();
     return;
   }
 
   if (app.windows.length === 0) {
     const w = app.Window().make();
     w.tabs[0].url = url;
+    app.activate();
     return;
   }
 
@@ -718,6 +781,7 @@ function run(argv) {
         const u = String(urls[i] || "").toLowerCase().replace(/\\/+$/, "");
         if (u === targetNorm) {
           fw.activeTabIndex = i + 1;
+          app.activate();
           return;
         }
       }
@@ -731,6 +795,7 @@ function run(argv) {
     fw.tabs.push(t);
     fw.activeTabIndex = fw.tabs.length;
   }
+  app.activate();
 }
 `;
   runJxa(script, [
@@ -760,6 +825,10 @@ export function executeBrowserCommand(
   if (command.kind === "menu") {
     if (typeof command.zoomSteps === "number") {
       executeZoomSteps(browser, command.zoomSteps);
+      return "";
+    }
+    if (command.shortcut) {
+      executeShortcutAction(browser, command.shortcut);
       return "";
     }
     if (command.menuPaths) {
@@ -793,7 +862,7 @@ function executeJxaAction(
   }
 
   if (action === "toggle-sidebar") {
-    toggleVerticalSidebar(browser);
+    executeShortcutAction(browser, { keyCode: 37, modifiers: ["command down", "shift down"] });
     return "";
   }
 
@@ -1044,38 +1113,62 @@ function run(argv) {
   runJxa(script, [browser.appName, browser.bundleId, options.closeOriginal ? "1" : "0"]);
 }
 
+const JXA_WAIT_FRONTMOST_HELPER = `
+function waitFrontmost(se, bundleId, appName) {
+  const proc = findProcess(se, bundleId, appName);
+  for (let i = 0; i < 20; i++) {
+    try { if (proc.frontmost()) return true; } catch (e) {}
+    delay(0.01);
+  }
+  return false;
+}
+`;
+
+function executeShortcutAction(browser: ChromiumBrowser, chord: KeyChord): void {
+  const script = `
+${JXA_FIND_PROC_HELPER}
+${JXA_WAIT_FRONTMOST_HELPER}
+function run(argv) {
+  const appName = argv[0];
+  const bundleId = argv[1];
+  const keyCode = Number(argv[2]);
+  const modifiers = JSON.parse(argv[3]);
+  Application(appName).activate();
+  const se = Application("System Events");
+  if (!waitFrontmost(se, bundleId, appName)) return "not-frontmost";
+  se.keyCode(keyCode, { using: modifiers });
+  return "ok";
+}
+`;
+  runJxa(script, [
+    browser.appName,
+    browser.bundleId,
+    String(chord.keyCode),
+    JSON.stringify(chord.modifiers),
+  ]);
+}
+
 function executeZoomSteps(browser: ChromiumBrowser, steps: number): void {
   const script = `
 ${JXA_FIND_PROC_HELPER}
+${JXA_WAIT_FRONTMOST_HELPER}
 function run(argv) {
   const appName = argv[0];
   const bundleId = argv[1];
   const steps = Number(argv[2]);
-  const app = Application(appName);
-  app.activate();
-
+  Application(appName).activate();
   const se = Application("System Events");
-  const proc = findProcess(se, bundleId, appName);
-  const viewMenu = proc.menuBars[0].menuBarItems.byName("View").menus[0];
+  if (!waitFrontmost(se, bundleId, appName)) return "not-frontmost";
 
-  try {
-    const actualSize = viewMenu.menuItems.byName("Actual Size");
-    if (actualSize.exists() && actualSize.enabled()) {
-      actualSize.click();
-      delay(0.04);
-    }
-  } catch (e) {}
+  // Cmd+0 resets zoom to 100%, then Cmd+= (keyCode 24) or Cmd+- (keyCode 27) steps cleanly
+  se.keyCode(29, { using: ["command down"] });
+  delay(0.03);
 
-  const stepItemName = steps >= 0 ? "Zoom In" : "Zoom Out";
+  const stepKeyCode = steps >= 0 ? 24 : 27;
   const count = Math.abs(steps);
   for (let i = 0; i < count; i++) {
-    try {
-      const item = viewMenu.menuItems.byName(stepItemName);
-      if (item.exists() && item.enabled()) {
-        item.click();
-        if (i < count - 1) delay(0.03);
-      }
-    } catch (e) {}
+    se.keyCode(stepKeyCode, { using: ["command down"] });
+    if (i < count - 1) delay(0.025);
   }
   return "ok";
 }
@@ -1100,12 +1193,32 @@ function run(argv) {
   const proc = findProcess(se, bundleId, appName);
   const menuBar = proc.menuBars[0];
 
+  function findMenuItem(menu, targetName) {
+    try {
+      const exact = menu.menuItems.byName(targetName);
+      if (exact.exists()) return exact;
+    } catch (e) {}
+    const normTarget = targetName.replace(/\\u2026/g, "...").toLowerCase();
+    try {
+      const items = menu.menuItems();
+      for (let i = 0; i < items.length; i++) {
+        let name = "";
+        try { name = String(items[i].name() || ""); } catch (e) { continue; }
+        if (name.replace(/\\u2026/g, "...").toLowerCase() === normTarget) {
+          return items[i];
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
   for (let p = 0; p < candidatePaths.length; p++) {
     const steps = candidatePaths[p];
     try {
       let current = menuBar.menuBarItems.byName(steps[0]).menus[0];
       for (let s = 1; s < steps.length; s++) {
-        const item = current.menuItems.byName(steps[s]);
+        const item = findMenuItem(current, steps[s]);
+        if (!item) break;
         if (s === steps.length - 1) {
           if (item.exists() && item.enabled()) {
             item.click();
@@ -1121,17 +1234,6 @@ function run(argv) {
 }
 `;
   runJxa(script, [browser.appName, browser.bundleId, JSON.stringify(menuPaths)]);
-}
-
-export function toggleVerticalSidebar(browser: ChromiumBrowser): void {
-  const script = `
-function run(argv) {
-  const app = Application(argv[0]);
-  app.activate();
-  Application("System Events").keystroke("l", { using: ["command down", "shift down"] });
-}
-`;
-  runJxa(script, [browser.appName]);
 }
 
 export function resolveBrowserFromIdOrBundle(idOrBundle: string): ChromiumBrowser | undefined {

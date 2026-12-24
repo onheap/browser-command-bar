@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { sanitizeDisplayText, type OpenTab } from "./browser.ts";
+import { atomicWritePrivateFile, sanitizeDisplayText, type OpenTab } from "./browser.ts";
 
 export interface BookmarkEntry {
   title: string;
@@ -70,22 +70,6 @@ function atomicCopyFile(src: string, dest: string): void {
   }
 }
 
-function atomicWritePrivateFile(dest: string, content: string): void {
-  const tmp = `${dest}.${process.pid}.tmp`;
-  try {
-    fs.writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
-    fs.chmodSync(tmp, 0o600);
-    fs.renameSync(tmp, dest);
-  } catch (err) {
-    try {
-      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
-    } catch {
-      // ignore cleanup error
-    }
-    throw err;
-  }
-}
-
 function removeSqliteWithSidecars(dbPath: string): void {
   for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`, `${dbPath}.mtime`]) {
     try {
@@ -96,17 +80,49 @@ function removeSqliteWithSidecars(dbPath: string): void {
   }
 }
 
+/**
+ * Removes orphaned `.tmp.sqlite*` files left behind if a previous process crashed
+ * or was killed with SIGKILL before `close()` ran.
+ */
+export function pruneStaleTempSqliteClones(cacheDir: string, maxAgeMs = 60_000): void {
+  try {
+    const dbDir = path.join(cacheDir, "dbs");
+    if (!fs.existsSync(dbDir)) return;
+    const now = Date.now();
+    for (const name of fs.readdirSync(dbDir)) {
+      if (!name.includes(".tmp.sqlite")) continue;
+      const fullPath = path.join(dbDir, name);
+      try {
+        const st = fs.statSync(fullPath);
+        if (st.isFile() && now - st.mtimeMs >= maxAgeMs) {
+          fs.unlinkSync(fullPath);
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
 function getSqliteStamp(srcPath: string): string | null {
   try {
     if (!fs.existsSync(srcPath)) return null;
     const st = fs.statSync(srcPath);
     const walPath = `${srcPath}-wal`;
-    const walMtime = fs.existsSync(walPath) ? fs.statSync(walPath).mtimeMs : 0;
-    return `${st.mtimeMs}:${st.size}:${walMtime}`;
+    let walStamp = "0:0";
+    if (fs.existsSync(walPath)) {
+      const walSt = fs.statSync(walPath);
+      walStamp = `${walSt.mtimeMs}:${walSt.size}`;
+    }
+    return `${st.mtimeMs}:${st.size}:${walStamp}`;
   } catch {
     return null;
   }
 }
+
+let tempSqliteSeq = 0;
 
 /**
  * Clones a Chrome SQLite DB (plus any -wal/-shm sidecars) to a short-lived 0600
@@ -121,7 +137,7 @@ export function openTempSqliteClone(
 
   const dbDir = path.join(cacheDir, "dbs");
   fs.mkdirSync(dbDir, { recursive: true, mode: 0o700 });
-  const tempDb = path.join(dbDir, `${label}-${process.pid}.tmp.sqlite`);
+  const tempDb = path.join(dbDir, `${label}-${process.pid}-${++tempSqliteSeq}.tmp.sqlite`);
 
   let db: DatabaseSync | null = null;
   try {
@@ -200,6 +216,8 @@ export function flattenBookmarksJson(data: ChromeBookmarksFile): BookmarkEntry[]
   return results;
 }
 
+const bookmarksMemCache = new Map<string, { stamp: string; entries: BookmarkEntry[] }>();
+
 export function readBookmarks(
   profileDir: string,
   cacheDir?: string,
@@ -215,6 +233,10 @@ export function readBookmarks(
       const st = fs.statSync(filePath);
       stamp = `${path.basename(profileDir)}:${st.mtimeMs}:${st.size}`;
       cachePath = path.join(cacheDir, `bookmarks-${browserId}.json`);
+      const mem = bookmarksMemCache.get(cachePath);
+      if (mem && mem.stamp === stamp) {
+        return mem.entries;
+      }
       try {
         if (fs.existsSync(cachePath)) {
           const cached = JSON.parse(fs.readFileSync(cachePath, "utf8")) as {
@@ -222,7 +244,9 @@ export function readBookmarks(
             entries?: BookmarkEntry[];
           };
           if (cached.stamp === stamp && Array.isArray(cached.entries)) {
-            return cached.entries.filter((e) => SAFE_BOOKMARK_SCHEME.test(e.url || ""));
+            const safe = cached.entries.filter((e) => SAFE_BOOKMARK_SCHEME.test(e.url || ""));
+            bookmarksMemCache.set(cachePath, { stamp, entries: safe });
+            return safe;
           }
         }
       } catch {
@@ -233,6 +257,7 @@ export function readBookmarks(
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as ChromeBookmarksFile;
     const flattened = flattenBookmarksJson(parsed);
     if (cachePath) {
+      bookmarksMemCache.set(cachePath, { stamp, entries: flattened });
       try {
         atomicWritePrivateFile(cachePath, JSON.stringify({ stamp, entries: flattened }));
       } catch {
@@ -245,6 +270,8 @@ export function readBookmarks(
   }
 }
 
+const historyMemCache = new Map<string, { stamp: string; entries: HistoryEntry[] }>();
+
 export function readHistory(
   profileDir: string,
   cacheDir: string,
@@ -256,8 +283,12 @@ export function readHistory(
   if (!baseStamp) return [];
   const stamp = `${path.basename(profileDir)}:${baseStamp}:${limit}:v2`;
 
-  // Fast path: serve minimal pre-extracted JSON cache (0600) when History mtime hasn't changed
+  // Fast path: serve in-process or pre-extracted JSON cache (0600) when History stamp hasn't changed
   const jsonCachePath = path.join(cacheDir, `history-${browserId}.json`);
+  const mem = historyMemCache.get(jsonCachePath);
+  if (mem && mem.stamp === stamp) {
+    return mem.entries;
+  }
   try {
     if (fs.existsSync(jsonCachePath)) {
       const cached = JSON.parse(fs.readFileSync(jsonCachePath, "utf8")) as {
@@ -265,7 +296,9 @@ export function readHistory(
         entries?: HistoryEntry[];
       };
       if (cached.stamp === stamp && Array.isArray(cached.entries)) {
-        return cached.entries.filter((e) => SAFE_HTTP_SCHEME.test(e.url || ""));
+        const safe = cached.entries.filter((e) => SAFE_HTTP_SCHEME.test(e.url || ""));
+        historyMemCache.set(jsonCachePath, { stamp, entries: safe });
+        return safe;
       }
     }
   } catch {
@@ -312,6 +345,7 @@ export function readHistory(
       lastVisitMs: Number(row.last_visit_ms || 0),
     }));
 
+    historyMemCache.set(jsonCachePath, { stamp, entries });
     try {
       atomicWritePrivateFile(jsonCachePath, JSON.stringify({ stamp, entries }));
     } catch {
@@ -333,23 +367,30 @@ const DEFAULT_SITE_SEARCHES: readonly SiteSearchEngine[] = [
   { name: "Google", keyword: "g", urlTemplate: "https://www.google.com/search?q={searchTerms}" },
 ];
 
+const siteSearchesMemCache = new Map<string, { stamp: string; engines: SiteSearchEngine[] }>();
+
 export function readSiteSearchEngines(
   profileDir: string,
   cacheDir: string,
   browserId: string,
 ): SiteSearchEngine[] {
+  const srcPath = path.join(profileDir, "Web Data");
+  const baseStamp = getSqliteStamp(srcPath);
+  if (!baseStamp) return [...DEFAULT_SITE_SEARCHES];
+  const stamp = `${path.basename(profileDir)}:${baseStamp}`;
+
+  // Cache only the minimal extracted search engine JSON (never persist full Web Data SQLite)
+  const jsonCachePath = path.join(cacheDir, `site-searches-${browserId}.json`);
+  const mem = siteSearchesMemCache.get(jsonCachePath);
+  if (mem && mem.stamp === stamp) {
+    return mem.engines;
+  }
+
   const byKeyword = new Map<string, SiteSearchEngine>();
   for (const engine of DEFAULT_SITE_SEARCHES) {
     byKeyword.set(engine.keyword.toLowerCase(), engine);
   }
 
-  const srcPath = path.join(profileDir, "Web Data");
-  const baseStamp = getSqliteStamp(srcPath);
-  if (!baseStamp) return Array.from(byKeyword.values());
-  const stamp = `${path.basename(profileDir)}:${baseStamp}`;
-
-  // Cache only the minimal extracted search engine JSON (never persist full Web Data SQLite)
-  const jsonCachePath = path.join(cacheDir, `site-searches-${browserId}.json`);
   try {
     if (fs.existsSync(jsonCachePath)) {
       const cached = JSON.parse(fs.readFileSync(jsonCachePath, "utf8")) as {
@@ -362,7 +403,9 @@ export function readSiteSearchEngines(
             byKeyword.set(engine.keyword.toLowerCase(), engine);
           }
         }
-        return Array.from(byKeyword.values());
+        const merged = Array.from(byKeyword.values());
+        siteSearchesMemCache.set(jsonCachePath, { stamp, engines: merged });
+        return merged;
       }
     }
   } catch {
@@ -372,6 +415,7 @@ export function readSiteSearchEngines(
   const handle = openTempSqliteClone(srcPath, cacheDir, `${browserId}-webdata`);
   if (!handle) return Array.from(byKeyword.values());
 
+  let extractedOk = false;
   try {
     const rows = handle.db
       .prepare(`
@@ -396,6 +440,7 @@ export function readSiteSearchEngines(
       byKeyword.set(kw, engine);
     }
 
+    extractedOk = true;
     atomicWritePrivateFile(jsonCachePath, JSON.stringify({ stamp, engines: extracted }));
   } catch {
     // fallback to defaults
@@ -403,7 +448,11 @@ export function readSiteSearchEngines(
     handle.close();
   }
 
-  return Array.from(byKeyword.values());
+  const merged = Array.from(byKeyword.values());
+  if (extractedOk) {
+    siteSearchesMemCache.set(jsonCachePath, { stamp, engines: merged });
+  }
+  return merged;
 }
 
 export function buildSiteSearchUrl(engine: SiteSearchEngine, searchTerms: string): string {
@@ -511,8 +560,10 @@ export function writeCachedTabs(
   nowMs = Date.now(),
 ): void {
   try {
+    // Never persist Incognito tab titles or URLs to disk caches
+    const nonIncognito = tabs.filter((t) => !t.isIncognito);
     const file = path.join(cacheDir, `tabs-cache-${browserId}.json`);
-    atomicWritePrivateFile(file, JSON.stringify({ savedAt: nowMs, tabs }));
+    atomicWritePrivateFile(file, JSON.stringify({ savedAt: nowMs, tabs: nonIncognito }));
   } catch {
     // non-fatal
   }

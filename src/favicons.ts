@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { StatementSync } from "node:sqlite";
+import { atomicWritePrivateFile } from "./browser.ts";
 import { openTempSqliteClone, type TempSqliteHandle } from "./data.ts";
 
 const MAX_FAVICON_BYTES = 256 * 1024;
@@ -40,6 +41,7 @@ export class FaviconResolver {
   private dbInitAttempted = false;
   private exactStmt: StatementSync | null = null;
   private originStmt: StatementSync | null = null;
+  private readonly hitCache = new Map<string, string>();
   private readonly missCache = new Set<string>();
 
   constructor(profileDir: string, cacheDir: string, browserId: string) {
@@ -60,11 +62,17 @@ export class FaviconResolver {
     const host = parsed.hostname.toLowerCase();
     if (!host || host.length > 200 || this.missCache.has(host)) return null;
 
+    const cachedHit = this.hitCache.get(host);
+    if (cachedHit) return cachedHit;
+
     const safeBase = host.replace(/[^a-z0-9.-]/g, "_");
     for (const suffix of [".png", "@2x.png", ".1x.png"]) {
       const candidate = path.resolve(this.faviconsDir, safeBase + suffix);
       if (!candidate.startsWith(this.faviconsDirPrefix)) return null;
-      if (fs.existsSync(candidate)) return candidate;
+      if (fs.existsSync(candidate)) {
+        this.hitCache.set(host, candidate);
+        return candidate;
+      }
     }
 
     const found = this.queryFaviconBlob(rawUrl, parsed.origin);
@@ -82,17 +90,11 @@ export class FaviconResolver {
       return null;
     }
 
-    const tmpFile = `${cachedFile}.${process.pid}.tmp`;
     try {
-      fs.writeFileSync(tmpFile, found.blob, { mode: 0o600 });
-      fs.renameSync(tmpFile, cachedFile);
+      atomicWritePrivateFile(cachedFile, found.blob);
+      this.hitCache.set(host, cachedFile);
       return cachedFile;
     } catch {
-      try {
-        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
-      } catch {
-        // ignore
-      }
       return null;
     }
   }

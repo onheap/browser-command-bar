@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ChromiumBrowser } from "../config/browsers.ts";
-import { sanitizeDisplayText } from "./browser.ts";
+import { formatRelativeTime, sanitizeDisplayText, shortDisplayUrl } from "./browser.ts";
 import type { FaviconResolver } from "./favicons.ts";
 import type { RankedResult, SearchScope } from "./ranker.ts";
 
@@ -84,27 +84,7 @@ function safeQuickLookUrl(url: string): string | undefined {
 }
 
 function shortUrl(rawUrl: string): string {
-  try {
-    const u = new URL(rawUrl);
-    const host = u.hostname.replace(/^www\./, "");
-    const rest = (u.pathname === "/" ? "" : u.pathname) + u.search;
-    return sanitizeDisplayText(`${host}${rest}`, 68);
-  } catch {
-    return sanitizeDisplayText(rawUrl, 68);
-  }
-}
-
-function formatRelativeTime(ms: number, nowMs: number): string {
-  if (!ms || ms <= 0) return "";
-  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
-  if (diffSec < 60) return "just now";
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  if (days < 30) return `${days}d ago`;
-  return `${Math.floor(days / 30)}mo ago`;
+  return shortDisplayUrl(rawUrl, 68);
 }
 
 function encodePayload(payload: ActionPayload): string {

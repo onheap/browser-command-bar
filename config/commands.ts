@@ -1,5 +1,13 @@
 export type CommandKind = "chrome-url" | "jxa" | "menu";
 
+export type ShortcutModifier = "command down" | "shift down" | "option down" | "control down";
+
+export interface KeyChord {
+  /** macOS virtual keyCode (Carbon Events.h, layout/locale-independent) */
+  keyCode: number;
+  modifiers: readonly ShortcutModifier[];
+}
+
 export interface BrowserCommand {
   id: string;
   title: string;
@@ -28,12 +36,17 @@ export interface BrowserCommand {
     | "duplicate-tab-prev-window"
     | "toggle-sidebar";
   /**
-   * For kind === "menu": list of candidate menu paths [Menu, Item, ...Subitems].
-   * The first matching enabled menu item is clicked (supports toggle pairs like Pin/Unpin).
+   * For kind === "menu": preferred copy- & locale-independent native Chrome keyboard shortcut.
+   * Dispatched via System Events keyCode once the browser is frontmost.
+   */
+  shortcut?: KeyChord;
+  /**
+   * For kind === "menu": fallback menu paths [Menu, Item, ...Subitems] for commands
+   * without a built-in Chrome keyboard shortcut (e.g. Pin, Mute, Move Tab to New Window).
    */
   menuPaths?: readonly (readonly string[])[];
   /**
-   * For kind === "menu": resets zoom to 100% (Actual Size) then steps Zoom In (+) or Zoom Out (-).
+   * For kind === "menu": resets zoom to 100% (Cmd+0) then steps Zoom In (Cmd+=) or Zoom Out (Cmd+-).
    * Chrome's ladder from 100%: +1=110%, +2=125%, +3=150%, +4=175%, +5=200%.
    */
   zoomSteps?: number;
@@ -311,23 +324,20 @@ export const COMMANDS: readonly BrowserCommand[] = [
   {
     id: "devtools",
     title: "Toggle Developer Tools",
-    subtitle: "Open or close Chrome DevTools inspector",
+    subtitle: "Open or close Chrome DevTools inspector (Opt+Cmd+I)",
     aliases: ["devtools", "developer tools", "inspect", "console", "dev"],
     icon: "code",
     kind: "menu",
-    menuPaths: [["View", "Developer", "Developer Tools"]],
+    shortcut: { keyCode: 34, modifiers: ["command down", "option down"] },
   },
   {
     id: "reopen-closed-tab",
     title: "Reopen Closed Tab",
-    subtitle: "Restore the most recently closed tab",
+    subtitle: "Restore the most recently closed tab (Shift+Cmd+T)",
     aliases: ["reopen", "reopen closed tab", "undo close", "restore tab"],
     icon: "history",
     kind: "menu",
-    menuPaths: [
-      ["History", "Reopen Closed Tab"],
-      ["File", "Reopen Closed Tab"],
-    ],
+    shortcut: { keyCode: 17, modifiers: ["command down", "shift down"] },
   },
   {
     id: "move-tab-new-window",
@@ -358,41 +368,38 @@ export const COMMANDS: readonly BrowserCommand[] = [
   {
     id: "bookmark-tab",
     title: "Bookmark This Tab",
-    subtitle: "Save the active tab to your bookmarks",
+    subtitle: "Save the active tab to your bookmarks (Cmd+D)",
     aliases: ["bookmark this tab", "add bookmark", "star"],
     icon: "bookmark",
     kind: "menu",
-    menuPaths: [["Bookmarks", "Bookmark This Tab..."]],
+    shortcut: { keyCode: 2, modifiers: ["command down"] },
   },
   {
     id: "force-reload",
     title: "Hard Reload (Bypass Cache)",
-    subtitle: "Force reload the current page ignoring cache",
+    subtitle: "Force reload the current page ignoring cache (Shift+Cmd+R)",
     aliases: ["hard reload", "force reload", "reload cache", "shift reload"],
     icon: "reload",
     kind: "menu",
-    menuPaths: [
-      ["View", "Force Reload This Page"],
-      ["View", "Reload This Page"],
-    ],
+    shortcut: { keyCode: 15, modifiers: ["command down", "shift down"] },
   },
   {
     id: "zoom-in",
     title: "Zoom In",
-    subtitle: "Increase page zoom level",
+    subtitle: "Increase page zoom level (Cmd+Plus)",
     aliases: ["zoom in", "bigger", "enlarge"],
     icon: "zoom",
     kind: "menu",
-    menuPaths: [["View", "Zoom In"]],
+    shortcut: { keyCode: 24, modifiers: ["command down"] },
   },
   {
     id: "zoom-out",
     title: "Zoom Out",
-    subtitle: "Decrease page zoom level",
+    subtitle: "Decrease page zoom level (Cmd+Minus)",
     aliases: ["zoom out", "smaller"],
     icon: "zoom",
     kind: "menu",
-    menuPaths: [["View", "Zoom Out"]],
+    shortcut: { keyCode: 27, modifiers: ["command down"] },
   },
   {
     id: "page-zoom-settings",
@@ -415,11 +422,11 @@ export const COMMANDS: readonly BrowserCommand[] = [
   {
     id: "zoom-reset",
     title: "Zoom to Actual Size (100%)",
-    subtitle: "Reset page zoom to 100%",
+    subtitle: "Reset page zoom to 100% (Cmd+0)",
     aliases: ["actual size", "reset zoom", "zoom 100", "100%", "zoom reset"],
     icon: "zoom",
     kind: "menu",
-    menuPaths: [["View", "Actual Size"]],
+    shortcut: { keyCode: 29, modifiers: ["command down"] },
   },
 ] as const;
 

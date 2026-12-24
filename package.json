@@ -1,6 +1,6 @@
 {
   "name": "chrome-command-bar",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Arc-inspired Command Bar for the Chrome browser family via Alfred",
   "license": "MIT",
   "type": "module",
@@ -8,7 +8,9 @@
     "test": "node --test test/*.test.ts",
     "icons": "node scripts/generate-icons.ts",
     "build": "node scripts/generate-icons.ts && node scripts/build-workflow.ts",
+    "build:release": "node scripts/generate-icons.ts && node scripts/build-workflow.ts --no-binary",
     "install:alfred": "open dist/Chrome-Command-Bar.alfredworkflow",
-    "search": "node src/search.ts"
+    "search": "node src/search.ts",
+    "bridge": "node src/bridge.ts"
   }
 }

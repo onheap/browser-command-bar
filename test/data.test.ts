@@ -15,6 +15,7 @@ import {
 import {
   buildSiteSearchUrl,
   flattenBookmarksJson,
+  pruneStaleTempSqliteClones,
   readCachedTabs,
   readHistory,
   readRecentCommandIds,
@@ -101,24 +102,36 @@ describe("Chrome data helpers", () => {
     assert.equal(isAllowedBrowserUrl("file:///etc/passwd"), false);
   });
 
-  it("caches open tabs with 0600 permissions and respects TTL expiration", () => {
+  it("caches open tabs with 0600 permissions, excludes Incognito tabs from disk, and respects TTL expiration", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ccb-tabs-test-"));
     try {
-      const tabs = [
-        {
-          windowId: 1,
-          windowIndex: 1,
-          tabId: 42,
-          tabIndex: 1,
-          title: "GitHub",
-          url: "https://github.com",
-          isActive: true,
-          isFrontWindow: true,
-        },
-      ];
-      writeCachedTabs(tmp, "chrome", tabs, 1000);
-      assert.deepEqual(readCachedTabs(tmp, "chrome", 1500, 2000), tabs);
+      const normalTab = {
+        windowId: 1,
+        windowIndex: 1,
+        tabId: 42,
+        tabIndex: 1,
+        title: "GitHub",
+        url: "https://github.com",
+        isActive: true,
+        isFrontWindow: true,
+        isIncognito: false,
+      };
+      const incognitoTab = {
+        windowId: 2,
+        windowIndex: 2,
+        tabId: 99,
+        tabIndex: 1,
+        title: "Private Banking",
+        url: "https://secret.example.com",
+        isActive: true,
+        isFrontWindow: false,
+        isIncognito: true,
+      };
+      writeCachedTabs(tmp, "chrome", [normalTab, incognitoTab], 1000);
+      assert.deepEqual(readCachedTabs(tmp, "chrome", 1500, 2000), [normalTab]);
       assert.equal(readCachedTabs(tmp, "chrome", 1500, 3000), null);
+      const rawDisk = fs.readFileSync(path.join(tmp, "tabs-cache-chrome.json"), "utf8");
+      assert.equal(rawDisk.includes("secret.example.com"), false);
       const mode = fs.statSync(path.join(tmp, "tabs-cache-chrome.json")).mode & 0o777;
       assert.equal(mode, 0o600);
     } finally {
@@ -431,6 +444,35 @@ describe("Chrome data helpers", () => {
       const dbsDir = path.join(cacheDir, "dbs");
       const leftover = fs.existsSync(dbsDir) ? fs.readdirSync(dbsDir) : [];
       assert.deepEqual(leftover, []);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("prunes stale orphaned .tmp.sqlite clones while keeping fresh clones intact", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ccb-prune-test-"));
+    try {
+      const dbsDir = path.join(tmp, "dbs");
+      fs.mkdirSync(dbsDir, { recursive: true });
+      const staleMain = path.join(dbsDir, "chrome-favicons-1234.tmp.sqlite");
+      const staleWal = path.join(dbsDir, "chrome-favicons-1234.tmp.sqlite-wal");
+      const freshMain = path.join(dbsDir, "chrome-favicons-9999.tmp.sqlite");
+      const unrelated = path.join(dbsDir, "keep-me.txt");
+
+      for (const f of [staleMain, staleWal, freshMain, unrelated]) {
+        fs.writeFileSync(f, "x");
+      }
+      const oldTime = new Date(Date.now() - 120_000);
+      fs.utimesSync(staleMain, oldTime, oldTime);
+      fs.utimesSync(staleWal, oldTime, oldTime);
+      fs.utimesSync(unrelated, oldTime, oldTime);
+
+      pruneStaleTempSqliteClones(tmp, 60_000);
+
+      assert.equal(fs.existsSync(staleMain), false);
+      assert.equal(fs.existsSync(staleWal), false);
+      assert.equal(fs.existsSync(freshMain), true);
+      assert.equal(fs.existsSync(unrelated), true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

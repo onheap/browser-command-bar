@@ -38,7 +38,11 @@ function main(): void {
 
   let payload: ActionPayload;
   try {
-    payload = JSON.parse(raw) as ActionPayload;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error("Payload must be a JSON object");
+    }
+    payload = parsed as ActionPayload;
   } catch (err) {
     process.stderr.write(`Invalid action payload: ${String(err)}\n`);
     process.exit(1);
@@ -80,7 +84,7 @@ function main(): void {
 
   switch (payload.type) {
     case "command": {
-      const command = findCommandById(payload.commandId);
+      const command = typeof payload.commandId === "string" ? findCommandById(payload.commandId) : undefined;
       if (command) {
         const cacheDir = getCacheDir();
         recordRecentCommandId(cacheDir, command.id);
@@ -99,30 +103,36 @@ function main(): void {
     }
 
     case "switch-tab": {
-      switchToTab(browser, payload.windowId, payload.tabIndex, payload.tabId ?? 0);
-      invalidateCachedTabs(getCacheDir(), browser.id);
+      if (Number.isFinite(payload.windowId) && Number.isFinite(payload.tabIndex)) {
+        switchToTab(browser, payload.windowId, payload.tabIndex, Number(payload.tabId) || 0);
+        invalidateCachedTabs(getCacheDir(), browser.id);
+      }
       break;
     }
 
     case "close-tab": {
+      if (!Number.isFinite(payload.windowId) || !Number.isFinite(payload.tabIndex)) break;
       const cacheDir = getCacheDir();
+      const tabId = Number(payload.tabId) || 0;
       // Optimistically tombstone immediately so the next rerun hides the tab even before Chrome finishes closing it
-      if (payload.tabId && payload.tabId > 0) {
-        recordClosedTabTombstone(cacheDir, payload.windowId, payload.tabId);
+      if (tabId > 0) {
+        recordClosedTabTombstone(cacheDir, payload.windowId, tabId);
       } else {
         invalidateCachedTabs(cacheDir, browser.id);
       }
-      closedTabLabel = closeTabById(browser, payload.windowId, payload.tabIndex, payload.tabId ?? 0);
+      closedTabLabel = closeTabById(browser, payload.windowId, payload.tabIndex, tabId);
       keepOpen = true;
       break;
     }
 
     case "open-url": {
-      openUrlInBrowser(browser, payload.url, {
-        currentTab: payload.currentTab,
-        incognito: payload.incognito,
-      });
-      invalidateCachedTabs(getCacheDir(), browser.id);
+      if (typeof payload.url === "string") {
+        openUrlInBrowser(browser, payload.url, {
+          currentTab: Boolean(payload.currentTab),
+          incognito: Boolean(payload.incognito),
+        });
+        invalidateCachedTabs(getCacheDir(), browser.id);
+      }
       break;
     }
   }
