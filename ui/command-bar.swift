@@ -65,6 +65,20 @@ private func semanticColor(for tone: String) -> NSColor {
     }
 }
 
+private func selectedBadgeColor(for tone: String) -> NSColor {
+    switch tone {
+    case "green":  return NSColor(srgbRed: 0.40, green: 1.00, blue: 0.60, alpha: 1.0)
+    case "orange": return NSColor(srgbRed: 1.00, green: 0.79, blue: 0.30, alpha: 1.0)
+    case "purple": return NSColor(srgbRed: 0.93, green: 0.47, blue: 1.00, alpha: 1.0)
+    case "indigo": return NSColor(srgbRed: 0.76, green: 0.65, blue: 1.00, alpha: 1.0)
+    case "teal":   return NSColor(srgbRed: 0.36, green: 0.93, blue: 1.00, alpha: 1.0)
+    case "blue":   return NSColor(srgbRed: 0.48, green: 0.83, blue: 1.00, alpha: 1.0)
+    case "pink":   return NSColor(srgbRed: 1.00, green: 0.54, blue: 0.77, alpha: 1.0)
+    case "red":    return NSColor(srgbRed: 1.00, green: 0.54, blue: 0.50, alpha: 1.0)
+    default:       return NSColor.white.withAlphaComponent(0.92)
+    }
+}
+
 // MARK: - Single-Instance PID Toggle
 
 private final class SingleInstanceGuard {
@@ -185,15 +199,160 @@ private final class LiquidGlassBackdropView: NSGlassEffectView {
     }
 }
 
-private final class FrostedBackdropView: NSVisualEffectView {
+private final class PillView: NSView {
+    var fillColor: NSColor = .clear { didSet { needsDisplay = true } }
+    var strokeColor: NSColor? = nil { didSet { needsDisplay = true } }
+    var cornerRadiusValue: CGFloat = 5 { didSet { needsDisplay = true } }
+    var strokeWidth: CGFloat = 0 { didSet { needsDisplay = true } }
+
+    override var wantsUpdateLayer: Bool { true }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        material = .hudWindow
-        blendingMode = .behindWindow
-        state = .active
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func updateLayer() {
+        layer?.cornerRadius = cornerRadiusValue
+        layer?.backgroundColor = fillColor.cgColor
+        layer?.borderWidth = strokeWidth
+        layer?.borderColor = strokeColor?.cgColor
+    }
+}
+
+private func makePill(
+    label: NSTextField,
+    cornerRadius: CGFloat,
+    padX: CGFloat,
+    padY: CGFloat,
+    borderWidth: CGFloat = 0
+) -> (view: PillView, padL: NSLayoutConstraint, padR: NSLayoutConstraint, padT: NSLayoutConstraint, padB: NSLayoutConstraint) {
+    let pill = PillView()
+    pill.cornerRadiusValue = cornerRadius
+    pill.strokeWidth = borderWidth
+    pill.setContentHuggingPriority(.required, for: .horizontal)
+    pill.setContentCompressionResistancePriority(.required, for: .horizontal)
+    label.translatesAutoresizingMaskIntoConstraints = false
+    label.setContentHuggingPriority(.required, for: .horizontal)
+    label.setContentCompressionResistancePriority(.required, for: .horizontal)
+    pill.addSubview(label)
+    let padL = label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: padX)
+    let padR = label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -padX)
+    let padT = label.topAnchor.constraint(equalTo: pill.topAnchor, constant: padY)
+    let padB = label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -padY)
+    NSLayoutConstraint.activate([padL, padR, padT, padB])
+    return (pill, padL, padR, padT, padB)
+}
+
+private final class FooterHintsView: NSView {
+    private static let keycapFill = NSColor(name: nil) { app in
+        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.white.withAlphaComponent(0.11)
+            : NSColor.black.withAlphaComponent(0.055)
+    }
+    private static let keycapBorder = NSColor(name: nil) { app in
+        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.white.withAlphaComponent(0.14)
+            : NSColor.black.withAlphaComponent(0.09)
+    }
+
+    private let stack = NSStackView()
+    private var lastHint = ""
+    private var lastScale: CGFloat = 0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(hint: String, scale: CGFloat) {
+        guard hint != lastHint || abs(scale - lastScale) > 0.01 else { return }
+        lastHint = hint
+        lastScale = scale
+
+        stack.arrangedSubviews.forEach {
+            stack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+
+        let keyFont = NSFont.systemFont(ofSize: round(9.5 * scale * 2) / 2, weight: .semibold)
+        let descFont = NSFont.systemFont(ofSize: round(10.5 * scale * 2) / 2, weight: .regular)
+        let padX = round(4.5 * scale)
+        let padY = round(1.5 * scale)
+
+        for part in hint.components(separatedBy: " · ") {
+            let trimmed = part.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            let pair = NSStackView()
+            pair.orientation = .horizontal
+            pair.alignment = .centerY
+            pair.spacing = round(4 * scale)
+
+            if let sp = trimmed.firstIndex(of: " ") {
+                let keyLbl = NSTextField(labelWithString: String(trimmed[..<sp]))
+                keyLbl.font = keyFont
+                keyLbl.textColor = .secondaryLabelColor
+                keyLbl.alignment = .center
+                let cap = makePill(label: keyLbl, cornerRadius: round(4 * scale), padX: padX, padY: padY, borderWidth: 0.5).view
+                cap.fillColor = Self.keycapFill
+                cap.strokeColor = Self.keycapBorder
+                pair.addArrangedSubview(cap)
+
+                let desc = NSTextField(labelWithString: String(trimmed[trimmed.index(after: sp)...]))
+                desc.font = descFont
+                desc.textColor = .tertiaryLabelColor
+                desc.setContentHuggingPriority(.required, for: .horizontal)
+                pair.addArrangedSubview(desc)
+            } else {
+                let desc = NSTextField(labelWithString: trimmed)
+                desc.font = descFont
+                desc.textColor = .tertiaryLabelColor
+                pair.addArrangedSubview(desc)
+            }
+            stack.addArrangedSubview(pair)
+        }
+    }
+}
+
+private final class HoverableTableView: NSTableView {
+    var onHoverRowChanged: ((Int) -> Void)?
+    private var hoverTrackingArea: NSTrackingArea?
+    private var lastHoveredRow: Int = -1
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let r = row(at: convert(event.locationInWindow, from: nil))
+        if r != lastHoveredRow { lastHoveredRow = r; onHoverRowChanged?(r) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if lastHoveredRow != -1 { lastHoveredRow = -1; onHoverRowChanged?(-1) }
+    }
+
+    func resetHover() { lastHoveredRow = -1 }
 }
 
 private final class CommandRowView: NSTableRowView {
@@ -204,13 +363,35 @@ private final class CommandRowView: NSTableRowView {
             }
         }
     }
+    var isHovered: Bool = false {
+        didSet {
+            if oldValue != isHovered {
+                needsDisplay = true
+            }
+        }
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        guard isHovered, !isSelected else { return }
+        let insetRect = bounds.insetBy(dx: 10, dy: 2)
+        let path = NSBezierPath(roundedRect: insetRect, xRadius: 10, yRadius: 10)
+        NSColor.labelColor.withAlphaComponent(0.055).setFill()
+        path.fill()
+    }
 
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         let insetRect = bounds.insetBy(dx: 10, dy: 2)
-        let path = NSBezierPath(roundedRect: insetRect, xRadius: 8, yRadius: 8)
+        let path = NSBezierPath(roundedRect: insetRect, xRadius: 10, yRadius: 10)
         (isDestructivePreview ? NSColor.systemRed : NSColor.controlAccentColor).setFill()
         path.fill()
+        // Subtle Apple Tahoe specular rim on the elevated selection pill
+        let strokeRect = insetRect.insetBy(dx: 0.5, dy: 0.5)
+        let strokePath = NSBezierPath(roundedRect: strokeRect, xRadius: 9.5, yRadius: 9.5)
+        strokePath.lineWidth = 0.5
+        NSColor.white.withAlphaComponent(0.18).setStroke()
+        strokePath.stroke()
     }
 
     override var isEmphasized: Bool {
@@ -220,16 +401,27 @@ private final class CommandRowView: NSTableRowView {
 }
 
 private final class CommandCellView: NSTableCellView {
+    private let iconPlate = PillView()
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subLabel = NSTextField(labelWithString: "")
     private let badgeLabel = NSTextField(labelWithString: "")
+    private var badgePill: PillView!
+    private var badgePadL: NSLayoutConstraint!
+    private var badgePadR: NSLayoutConstraint!
+    private var badgePadT: NSLayoutConstraint!
+    private var badgePadB: NSLayoutConstraint!
+    private var plateWidthConstraint: NSLayoutConstraint!
+    private var plateHeightConstraint: NSLayoutConstraint!
     private var iconWidthConstraint: NSLayoutConstraint!
     private var iconHeightConstraint: NSLayoutConstraint!
     private var appliedScale: CGFloat = 0
 
     private var currentRow: BridgeRow?
     private var defaultImage: NSImage?
+    private var highlightTokens: [String] = []
+    private var lastSelected: Bool = false
+    private var lastActiveMod: BridgeRowMod?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -238,9 +430,16 @@ private final class CommandCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updatePlateAndBadgeColors()
+    }
+
     private func setup() {
+        iconPlate.cornerRadiusValue = 6
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconPlate.addSubview(iconView)
 
         for label in [titleLabel, subLabel] {
             label.translatesAutoresizingMaskIntoConstraints = false
@@ -249,69 +448,158 @@ private final class CommandCellView: NSTableCellView {
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
 
-        badgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        badgeLabel.alignment = .right
+        badgeLabel.alignment = .center
         badgeLabel.lineBreakMode = .byClipping
         badgeLabel.maximumNumberOfLines = 1
-        badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
-        badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let bp = makePill(label: badgeLabel, cornerRadius: 5.5, padX: 7, padY: 2)
+        badgePill = bp.view
+        badgePadL = bp.padL
+        badgePadR = bp.padR
+        badgePadT = bp.padT
+        badgePadB = bp.padB
 
         let textStack = NSStackView(views: [titleLabel, subLabel])
         textStack.orientation = .vertical
         textStack.alignment = .leading
-        textStack.spacing = 1
+        textStack.spacing = 2
         textStack.translatesAutoresizingMaskIntoConstraints = false
         textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        addSubview(iconView)
+        addSubview(iconPlate)
         addSubview(textStack)
-        addSubview(badgeLabel)
+        addSubview(badgePill)
 
+        plateWidthConstraint = iconPlate.widthAnchor.constraint(equalToConstant: 24)
+        plateHeightConstraint = iconPlate.heightAnchor.constraint(equalToConstant: 24)
         iconWidthConstraint = iconView.widthAnchor.constraint(equalToConstant: 18)
         iconHeightConstraint = iconView.heightAnchor.constraint(equalToConstant: 18)
         applyScale(1.0)
 
         NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconPlate.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            iconPlate.centerYAnchor.constraint(equalTo: centerYAnchor),
+            plateWidthConstraint,
+            plateHeightConstraint,
+
+            iconView.centerXAnchor.constraint(equalTo: iconPlate.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: iconPlate.centerYAnchor),
             iconWidthConstraint,
             iconHeightConstraint,
 
-            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
+            textStack.leadingAnchor.constraint(equalTo: iconPlate.trailingAnchor, constant: 10),
             textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -10),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: badgePill.leadingAnchor, constant: -10),
 
-            badgeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-            badgeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            badgePill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+            badgePill.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
     func applyScale(_ scale: CGFloat) {
         guard abs(scale - appliedScale) > 0.01 else { return }
         appliedScale = scale
+        let plateDim = round(24 * scale)
         let iconDim = round(18 * scale)
+        plateWidthConstraint.constant = plateDim
+        plateHeightConstraint.constant = plateDim
+        iconPlate.cornerRadiusValue = round(6 * scale)
         iconWidthConstraint.constant = iconDim
         iconHeightConstraint.constant = iconDim
-        titleLabel.font = NSFont.systemFont(ofSize: round(13 * scale * 2) / 2, weight: .medium)
+        badgePill.cornerRadiusValue = round(5.5 * scale)
+        badgePadL.constant = round(7 * scale)
+        badgePadR.constant = -round(7 * scale)
+        badgePadT.constant = round(2 * scale)
+        badgePadB.constant = -round(2 * scale)
+        titleLabel.font = NSFont.systemFont(ofSize: round(13.5 * scale * 2) / 2, weight: .medium)
         subLabel.font = NSFont.systemFont(ofSize: round(11 * scale * 2) / 2, weight: .regular)
-        badgeLabel.font = NSFont.systemFont(ofSize: round(11 * scale * 2) / 2, weight: .medium)
+        badgeLabel.font = NSFont.systemFont(ofSize: round(10.5 * scale * 2) / 2, weight: .medium)
     }
 
-    func configure(row: BridgeRow, image: NSImage?, selected: Bool, scale: CGFloat = 1.0, activeMod: BridgeRowMod? = nil, modImage: NSImage? = nil) {
+    func configure(
+        row: BridgeRow,
+        image: NSImage?,
+        selected: Bool,
+        scale: CGFloat = 1.0,
+        activeMod: BridgeRowMod? = nil,
+        modImage: NSImage? = nil,
+        highlightTokens: [String] = []
+    ) {
         self.currentRow = row
         self.defaultImage = image
+        self.highlightTokens = highlightTokens
         applyScale(scale)
-        titleLabel.stringValue = row.title
         applySelectionColors(selected: selected, activeMod: activeMod, modImage: modImage)
+    }
+
+    private func renderTitle(selected: Bool) {
+        guard let row = currentRow else { return }
+        let titleSize = round(13.5 * max(1.0, appliedScale) * 2) / 2
+        guard !highlightTokens.isEmpty else {
+            titleLabel.font = NSFont.systemFont(ofSize: titleSize, weight: .medium)
+            titleLabel.textColor = selected ? .white : .labelColor
+            titleLabel.stringValue = row.title
+            return
+        }
+
+        let baseColor: NSColor = selected
+            ? NSColor.white.withAlphaComponent(0.84)
+            : NSColor.labelColor.withAlphaComponent(0.74)
+        let matchColor: NSColor = selected ? .white : .labelColor
+        let attr = NSMutableAttributedString(
+            string: row.title,
+            attributes: [.font: NSFont.systemFont(ofSize: titleSize, weight: .regular), .foregroundColor: baseColor]
+        )
+        let nsTitle = row.title as NSString
+        let boldFont = NSFont.systemFont(ofSize: titleSize, weight: .semibold)
+        for token in highlightTokens where !token.isEmpty {
+            var range = NSRange(location: 0, length: nsTitle.length)
+            while range.location < nsTitle.length {
+                let found = nsTitle.range(of: token, options: [.caseInsensitive, .diacriticInsensitive], range: range)
+                if found.location == NSNotFound { break }
+                attr.addAttributes([.font: boldFont, .foregroundColor: matchColor], range: found)
+                let nextLoc = found.location + found.length
+                range = NSRange(location: nextLoc, length: nsTitle.length - nextLoc)
+            }
+        }
+        titleLabel.attributedStringValue = attr
+    }
+
+    private func updatePlateAndBadgeColors() {
+        guard let row = currentRow else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+
+        // Favicon contrast squircle (Dark Mode & selected rows only; transparent for SF Symbols)
+        let isFileFavicon = (row.iconType == "file" && !(lastSelected && lastActiveMod != nil))
+        if isFileFavicon && (lastSelected || isDark) {
+            iconPlate.fillColor = NSColor.white.withAlphaComponent(lastSelected ? 0.24 : 0.14)
+            iconPlate.strokeWidth = 0.5
+            iconPlate.strokeColor = NSColor.white.withAlphaComponent(lastSelected ? 0.20 : 0.12)
+        } else {
+            iconPlate.fillColor = .clear
+            iconPlate.strokeWidth = 0
+            iconPlate.strokeColor = nil
+        }
+
+        // Badge pill fill: recessed dark sapphire tint on selected rows gives vivid
+        // saturation and high contrast for all colored badge labels (purple, gold, green, cyan)
+        if lastSelected {
+            badgePill.fillColor = NSColor.black.withAlphaComponent(0.22)
+        } else {
+            let alpha: CGFloat = row.badgeTone == "muted" ? (isDark ? 0.12 : 0.08) : (isDark ? 0.17 : 0.11)
+            badgePill.fillColor = semanticColor(for: row.badgeTone).withAlphaComponent(alpha)
+        }
     }
 
     func applySelectionColors(selected: Bool, activeMod: BridgeRowMod? = nil, modImage: NSImage? = nil) {
         guard let row = currentRow else { return }
+        lastSelected = selected
+        lastActiveMod = activeMod
+        renderTitle(selected: selected)
+
         if selected, let mod = activeMod {
             subLabel.stringValue = mod.subtitle
             badgeLabel.stringValue = mod.badge
             iconView.image = modImage ?? defaultImage
-            titleLabel.textColor = .white
             subLabel.textColor = NSColor.white.withAlphaComponent(0.92)
             badgeLabel.textColor = .white
             iconView.contentTintColor = .white
@@ -319,19 +607,18 @@ private final class CommandCellView: NSTableCellView {
             subLabel.stringValue = row.subtitle
             badgeLabel.stringValue = row.badge
             iconView.image = defaultImage
-            titleLabel.textColor = .white
             subLabel.textColor = NSColor.white.withAlphaComponent(0.84)
-            badgeLabel.textColor = .white
+            badgeLabel.textColor = selectedBadgeColor(for: row.badgeTone)
             iconView.contentTintColor = row.iconType == "symbol" ? .white : nil
         } else {
             subLabel.stringValue = row.subtitle
             badgeLabel.stringValue = row.badge
             iconView.image = defaultImage
-            titleLabel.textColor = .labelColor
             subLabel.textColor = .secondaryLabelColor
             badgeLabel.textColor = semanticColor(for: row.badgeTone)
             iconView.contentTintColor = row.iconType == "symbol" ? semanticColor(for: row.iconTone) : nil
         }
+        updatePlateAndBadgeColors()
     }
 }
 
@@ -348,10 +635,10 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
     private var searchField: NSTextField!
     private var browserLabel: NSTextField!
     private var countLabel: NSTextField!
-    private var footerHintLabel: NSTextField!
+    private var footerHintsView: FooterHintsView!
     private var toastLabel: NSTextField!
     private var emptyLabel: NSTextField!
-    private var tableView: NSTableView!
+    private var tableView: HoverableTableView!
     private var scopeButtons: [NSButton] = []
     private var magView: NSImageView!
     private var searchRowHeightConstraint: NSLayoutConstraint!
@@ -362,6 +649,8 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
     private var toastCenterYConstraint: NSLayoutConstraint!
     private var toastMaxWidthConstraint: NSLayoutConstraint!
     private var uiScale: CGFloat = 0
+    private var panelMaxHeight: CGFloat = 492
+    private var hoveredRow: Int = -1
 
     private var bridgeProcess: Process?
     private var bridgeStdin: FileHandle?
@@ -443,8 +732,21 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         positionPanelOnActiveScreen()
         NSApp.activate(ignoringOtherApps: true)
         panel.layoutIfNeeded()
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(searchField)
+
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.alphaValue = 0.0
+            panel.makeKeyAndOrderFront(nil)
+            panel.makeFirstResponder(searchField)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.10
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1.0
+            }
+        } else {
+            panel.alphaValue = 1.0
+            panel.makeKeyAndOrderFront(nil)
+            panel.makeFirstResponder(searchField)
+        }
 
         // Fallback in case applicationDidBecomeActive already fired synchronously
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
@@ -499,6 +801,7 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         activeScope = "all"
         updateScopePills()
         clearToast()
+        clearHover()
         activeModifier = nil
         userMovedSelection = false
 
@@ -525,7 +828,9 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
             hasActivated = false
             activeModifier = nil
             clearToast()
+            clearHover()
             panel?.orderOut(nil)
+            panel?.alphaValue = 1.0
             if restoreBrowserFocus {
                 reactivateFocusedBrowser()
             }
@@ -690,50 +995,70 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         return min(1.55, max(1.0, visible.width / 2300.0 + 0.22))
     }
 
+    private func layoutMetrics(for scale: CGFloat) -> (searchH: CGFloat, bottomH: CGFloat, rowH: CGFloat, chromeH: CGFloat) {
+        let searchH = round(48 * scale)
+        let scopeH = round(22 * scale)
+        let bottomH = round(32 * scale)
+        let rowH = round(42 * scale)
+        let chromeH: CGFloat = 4 + searchH + 2 + scopeH + 10 + 1 + 12 + 1 + bottomH + 4
+        return (searchH, bottomH, rowH, chromeH)
+    }
+
     private func applyUiScale(_ scale: CGFloat) {
         guard abs(scale - uiScale) > 0.01 else { return }
         uiScale = scale
 
-        let searchH = round(42 * scale)
-        let magDim = round(16 * scale)
-        let bottomH = round(28 * scale)
-
-        searchRowHeightConstraint.constant = searchH
+        let m = layoutMetrics(for: scale)
+        let magDim = round(17.5 * scale)
+        searchRowHeightConstraint.constant = m.searchH
         magWidthConstraint.constant = magDim
         magHeightConstraint.constant = magDim
-        bottomDividerBottomConstraint.constant = -bottomH
-        footerCenterYConstraint.constant = -round(bottomH / 2)
-        toastCenterYConstraint.constant = -round(bottomH / 2)
+        bottomDividerBottomConstraint.constant = -m.bottomH
+        footerCenterYConstraint.constant = -round(m.bottomH / 2)
+        toastCenterYConstraint.constant = -round(m.bottomH / 2)
         toastMaxWidthConstraint.constant = round(260 * scale)
 
         if let sym = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) {
-            let cfg = NSImage.SymbolConfiguration(pointSize: round(15.5 * scale), weight: .medium)
+            let cfg = NSImage.SymbolConfiguration(pointSize: round(16.5 * scale), weight: .regular)
             let configured = sym.withSymbolConfiguration(cfg) ?? sym
             configured.isTemplate = true
             magView.image = configured
         }
 
-        searchField.font = NSFont.systemFont(ofSize: round(17 * scale * 2) / 2, weight: .regular)
-        browserLabel.font = NSFont.systemFont(ofSize: round(11 * scale * 2) / 2, weight: .medium)
-        countLabel.font = NSFont.systemFont(ofSize: round(11 * scale * 2) / 2, weight: .regular)
-        footerHintLabel.font = NSFont.systemFont(ofSize: round(11 * scale * 2) / 2, weight: .regular)
+        searchField.font = NSFont.systemFont(ofSize: round(18.5 * scale * 2) / 2, weight: .regular)
+        browserLabel.font = NSFont.monospacedDigitSystemFont(ofSize: round(11 * scale * 2) / 2, weight: .medium)
+        countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: round(11 * scale * 2) / 2, weight: .regular)
         toastLabel.font = NSFont.systemFont(ofSize: round(11 * scale * 2) / 2, weight: .medium)
         emptyLabel.font = NSFont.systemFont(ofSize: round(13 * scale * 2) / 2, weight: .regular)
+        updateFooterForSelection()
 
         let btnSize: NSControl.ControlSize = scale >= 1.3 ? .large : scale >= 1.08 ? .regular : .small
-        for btn in scopeButtons {
-            btn.controlSize = btnSize
-        }
+        scopeButtons.forEach { $0.controlSize = btnSize }
         updateScopePills()
 
-        tableView.rowHeight = round(38 * scale)
+        tableView.rowHeight = m.rowH
         if !rows.isEmpty {
             let sel = tableView.selectedRow
             tableView.reloadData()
-            if sel >= 0 && sel < rows.count {
-                selectRowProgrammatically(sel)
-            }
+            if sel >= 0 && sel < rows.count { selectRowProgrammatically(sel) }
         }
+    }
+
+    private func desiredPanelHeight(forRowCount count: Int, scale: CGFloat) -> CGFloat {
+        let m = layoutMetrics(for: scale)
+        return min(m.chromeH + m.rowH * CGFloat(max(3, min(count, 10))), panelMaxHeight)
+    }
+
+    private func updatePanelHeightForRowCount(_ count: Int) {
+        guard let panel else { return }
+        let newHeight = desiredPanelHeight(forRowCount: count, scale: max(1.0, uiScale))
+        let current = panel.frame
+        guard abs(newHeight - current.height) > 1 else { return }
+        panel.setFrame(
+            NSRect(x: current.origin.x, y: round(current.maxY - newHeight), width: current.width, height: newHeight),
+            display: true,
+            animate: false
+        )
     }
 
     private func positionPanelOnActiveScreen() {
@@ -743,17 +1068,13 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         let scale = computeScreenScale(for: visible)
         applyUiScale(scale)
 
-        let searchH = round(42 * scale)
-        let scopeH = round(22 * scale)
-        let bottomH = round(28 * scale)
-        let rowH = round(38 * scale)
-        let chromeH: CGFloat = 4 + searchH + 2 + scopeH + 8 + 1 + 8 + 1 + bottomH + 4
-
-        let width = min(round(680 * scale), round(visible.width * 0.65))
-        let height = min(chromeH + rowH * 10, round(visible.height * 0.72))
+        let m = layoutMetrics(for: scale)
+        let width = min(round(700 * scale), round(visible.width * 0.65))
+        panelMaxHeight = min(m.chromeH + m.rowH * 10, round(visible.height * 0.72))
+        let height = desiredPanelHeight(forRowCount: rows.isEmpty ? 10 : rows.count, scale: scale)
         let originX = round(visible.midX - width / 2)
-        let originY = round(visible.maxY - height - min(round(120 * scale), visible.height * 0.14))
-        panel?.setFrame(NSRect(x: originX, y: originY, width: width, height: height), display: false)
+        let topY = round(visible.maxY - min(round(120 * scale), visible.height * 0.14))
+        panel?.setFrame(NSRect(x: originX, y: round(topY - height), width: width, height: height), display: false)
     }
 
     private func buildPanel() {
@@ -791,7 +1112,10 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
             glass.contentView = surface
             panel.contentView = glass
         } else {
-            let effect = FrostedBackdropView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+            let effect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+            effect.material = .hudWindow
+            effect.blendingMode = .behindWindow
+            effect.state = .active
             surface.translatesAutoresizingMaskIntoConstraints = false
             effect.addSubview(surface)
             NSLayoutConstraint.activate([
@@ -853,7 +1177,7 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
 
-        tableView = NSTableView()
+        tableView = HoverableTableView()
         tableView.style = .plain
         tableView.backgroundColor = .clear
         tableView.headerView = nil
@@ -867,6 +1191,9 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         tableView.delegate = self
         tableView.target = self
         tableView.doubleAction = #selector(handleTableDoubleClick)
+        tableView.onHoverRowChanged = { [weak self] row in
+            self?.setHoveredRow(row)
+        }
 
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("main"))
         col.resizingMask = .autoresizingMask
@@ -878,10 +1205,9 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
 
         let bottomDivider = makeDivider()
 
-        // --- Native Status Footer ---
-        footerHintLabel = makeLabel("↩ Open · ⌥↩ Close Tab · ⌘↩ Copy URL · ⇥ Scope", color: .tertiaryLabelColor)
-        footerHintLabel.lineBreakMode = .byTruncatingTail
-        footerHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // --- Native Keycap Status Footer ---
+        footerHintsView = FooterHintsView()
+        footerHintsView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         toastLabel = makeLabel("", color: .systemGreen, align: .right, hug: true)
         toastLabel.lineBreakMode = .byTruncatingTail
@@ -893,14 +1219,14 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         surface.addSubview(scrollView)
         surface.addSubview(emptyLabel)
         surface.addSubview(bottomDivider)
-        surface.addSubview(footerHintLabel)
+        surface.addSubview(footerHintsView)
         surface.addSubview(toastLabel)
 
         searchRowHeightConstraint = searchRow.heightAnchor.constraint(equalToConstant: 42)
         magWidthConstraint = magView.widthAnchor.constraint(equalToConstant: 16)
         magHeightConstraint = magView.heightAnchor.constraint(equalToConstant: 16)
         bottomDividerBottomConstraint = bottomDivider.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -28)
-        footerCenterYConstraint = footerHintLabel.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14)
+        footerCenterYConstraint = footerHintsView.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14)
         toastCenterYConstraint = toastLabel.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14)
         toastMaxWidthConstraint = toastLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 260)
 
@@ -928,28 +1254,28 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
             countLabel.centerYAnchor.constraint(equalTo: scopeStack.centerYAnchor),
             countLabel.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -18),
 
-            topDivider.topAnchor.constraint(equalTo: scopeStack.bottomAnchor, constant: 8),
-            topDivider.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
-            topDivider.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+            topDivider.topAnchor.constraint(equalTo: scopeStack.bottomAnchor, constant: 10),
+            topDivider.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 16),
+            topDivider.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -16),
             topDivider.heightAnchor.constraint(equalToConstant: 1),
 
-            scrollView.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 4),
+            scrollView.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 6),
             scrollView.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor, constant: -4),
+            scrollView.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor, constant: -6),
 
             emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: scrollView.widthAnchor, constant: -40),
 
-            bottomDivider.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
-            bottomDivider.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+            bottomDivider.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 16),
+            bottomDivider.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -16),
             bottomDividerBottomConstraint,
             bottomDivider.heightAnchor.constraint(equalToConstant: 1),
 
-            footerHintLabel.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 18),
+            footerHintsView.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 18),
             footerCenterYConstraint,
-            footerHintLabel.trailingAnchor.constraint(lessThanOrEqualTo: toastLabel.leadingAnchor, constant: -10),
+            footerHintsView.trailingAnchor.constraint(lessThanOrEqualTo: toastLabel.leadingAnchor, constant: -10),
 
             toastLabel.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -18),
             toastCenterYConstraint,
@@ -973,6 +1299,7 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
     private func makeDivider() -> NSBox {
         let box = NSBox()
         box.boxType = .separator
+        box.alphaValue = 0.65
         box.translatesAutoresizingMaskIntoConstraints = false
         return box
     }
@@ -1012,7 +1339,6 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
     }
 
     private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
-        // Respect active IME composition (e.g. Chinese/Japanese candidate picking)
         if let editor = searchField.currentEditor() as? NSTextView, editor.hasMarkedText() {
             return event
         }
@@ -1021,139 +1347,40 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         let code = event.keyCode
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
-        // Layout-aware Command editing & navigation shortcuts (works on QWERTY, Dvorak, AZERTY, etc.)
+        // Layout-aware Command editing & navigation shortcuts
         if flags == .command {
             switch ch {
-            case "a":
-                focusSearchFieldPreservingCaret()
-                NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
-                return nil
-            case "c":
-                NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
-                return nil
-            case "x":
-                NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
-                return nil
-            case "v":
-                pastePlainTextIntoSearchField()
-                return nil
-            case "z":
-                NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
-                return nil
-            case "w":
-                triggerAction(slot: "close-tab")
-                return nil
-            case "l":
-                panel.makeFirstResponder(searchField)
-                searchField.selectText(nil)
-                return nil
-            default:
-                break
+            case "a": focusSearchFieldPreservingCaret(); NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil); return nil
+            case "c": NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil); return nil
+            case "x": NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil); return nil
+            case "v": pastePlainTextIntoSearchField(); return nil
+            case "z": NSApp.sendAction(Selector(("undo:")), to: nil, from: nil); return nil
+            case "w": triggerAction(slot: "close-tab"); return nil
+            case "l": panel.makeFirstResponder(searchField); searchField.selectText(nil); return nil
+            default: break
             }
         } else if flags == [.command, .shift] && ch == "z" {
-            NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
-            return nil
+            NSApp.sendAction(Selector(("redo:")), to: nil, from: nil); return nil
         }
 
-        switch code {
-        case 53: // Escape
-            hidePanel(restoreBrowserFocus: true)
-            return nil
-
-        case 7: // Option+X toggles panel closed cleanly instead of typing "≈"
-            if flags == .option {
-                hidePanel(restoreBrowserFocus: true)
-                return nil
-            }
-
-        case 126: // Up Arrow
-            if flags.isEmpty {
-                moveSelection(delta: -1)
-                return nil
-            }
-
-        case 125: // Down Arrow
-            if flags.isEmpty {
-                moveSelection(delta: 1)
-                return nil
-            }
-
-        case 35: // Ctrl+P
-            if flags == .control {
-                moveSelection(delta: -1)
-                return nil
-            }
-
-        case 45: // Ctrl+N
-            if flags == .control {
-                moveSelection(delta: 1)
-                return nil
-            }
-
-        case 48: // Tab / Shift+Tab
-            if flags.isEmpty {
-                sendCycleScope(direction: "next")
-                return nil
-            }
-            if flags == .shift {
-                sendCycleScope(direction: "prev")
-                return nil
-            }
-
-        case 18, 19, 20, 21, 23: // Cmd+1..5
-            if flags == .command {
-                let map: [UInt16: String] = [
-                    18: "all",
-                    19: "tabs",
-                    20: "bookmarks",
-                    21: "history",
-                    23: "commands",
-                ]
-                if let targetScope = map[code] {
-                    sendSetScope(targetScope)
-                    return nil
-                }
-            }
-
-        case 30: // Cmd+]
-            if flags == .command {
-                sendCycleScope(direction: "next")
-                return nil
-            }
-
-        case 33: // Cmd+[
-            if flags == .command {
-                sendCycleScope(direction: "prev")
-                return nil
-            }
-
-        case 36, 76: // Return / Numpad Enter
-            if flags.isEmpty {
-                triggerAction(slot: "primary")
-                return nil
-            }
-            if flags == .option {
-                triggerAction(slot: "alt")
-                return nil
-            }
-            if flags == .command {
-                triggerAction(slot: "cmd")
-                return nil
-            }
-            if flags == .control {
-                triggerAction(slot: "ctrl")
-                return nil
-            }
-            if flags == .shift {
-                triggerAction(slot: "shift")
-                return nil
-            }
-
-        default:
-            break
+        switch (flags, code) {
+        case (_, 53), (.option, 7):                 hidePanel(restoreBrowserFocus: true); return nil
+        case ([], 126), (.control, 35):             moveSelection(delta: -1); return nil
+        case ([], 125), (.control, 45):             moveSelection(delta: 1); return nil
+        case ([], 48), (.command, 30):              sendCycleScope(direction: "next"); return nil
+        case (.shift, 48), (.command, 33):          sendCycleScope(direction: "prev"); return nil
+        case (.command, 18):                        sendSetScope("all"); return nil
+        case (.command, 19):                        sendSetScope("tabs"); return nil
+        case (.command, 20):                        sendSetScope("bookmarks"); return nil
+        case (.command, 21):                        sendSetScope("history"); return nil
+        case (.command, 23):                        sendSetScope("commands"); return nil
+        case ([], 36), ([], 76):                    triggerAction(slot: "primary"); return nil
+        case (.option, 36), (.option, 76):          triggerAction(slot: "alt"); return nil
+        case (.command, 36), (.command, 76):        triggerAction(slot: "cmd"); return nil
+        case (.control, 36), (.control, 76):        triggerAction(slot: "ctrl"); return nil
+        case (.shift, 36), (.shift, 76):            triggerAction(slot: "shift"); return nil
+        default:                                    return event
         }
-
-        return event
     }
 
     private func pastePlainTextIntoSearchField() {
@@ -1339,27 +1566,32 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
                     if targetIdx >= 0 && targetIdx != prevSelected {
                         selectRowProgrammatically(targetIdx)
                     }
-                    let visibleRange = tableView.rows(in: tableView.visibleRect)
-                    let start = max(0, visibleRange.location)
-                    let end = min(newRows.count, visibleRange.location + visibleRange.length)
-                    for r in start..<end where newRows[r] != oldRows[r] || r == prevSelected || r == targetIdx {
-                        styleVisibleRow(at: r, selected: targetIdx, reconfigure: true)
+                    forEachVisibleRow { r in
+                        if msg.reqId != nil || newRows[r] != oldRows[r] || r == prevSelected || r == targetIdx {
+                            styleVisibleRow(at: r, selected: targetIdx, reconfigure: true)
+                        }
                     }
                     if targetIdx >= 0 {
                         updateFooterForSelection()
                     }
                 } else {
                     tableView.reloadData()
+                    updatePanelHeightForRowCount(newRows.count)
                     if targetIdx >= 0 {
                         selectRowProgrammatically(targetIdx)
                     } else {
-                        footerHintLabel.stringValue = "⇥ Scope · ⌘1–5 Filter · ⎋ Close"
+                        footerHintsView.update(hint: "⇥ Scope · ⌘1–5 Filter · ⎋ Close", scale: max(1.0, uiScale))
                     }
                 }
             } else {
                 emptyLabel.isHidden = !newRows.isEmpty
+                updatePanelHeightForRowCount(newRows.count)
                 if !newRows.isEmpty && !userMovedSelection && tableView.selectedRow != 0 {
                     selectRowProgrammatically(0)
+                }
+                if msg.reqId != nil && !newRows.isEmpty {
+                    let sel = tableView.selectedRow
+                    forEachVisibleRow { styleVisibleRow(at: $0, selected: sel, reconfigure: true) }
                 }
             }
 
@@ -1507,10 +1739,51 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         }
     }
 
+    private func currentHighlightTokens() -> [String] {
+        var raw = searchField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !raw.isEmpty else { return [] }
+        if raw.hasPrefix("@") {
+            let scopeAliases: Set<String> = [
+                "@t", "@tab", "@tabs", "@b", "@bm", "@bookmark", "@bookmarks",
+                "@h", "@hist", "@history", "@c", "@cmd", "@command", "@commands",
+            ]
+            if let sp = raw.firstIndex(of: " ") {
+                if scopeAliases.contains(raw[..<sp].lowercased()) {
+                    raw = String(raw[raw.index(after: sp)...]).trimmingCharacters(in: .whitespaces)
+                }
+            } else if scopeAliases.contains(raw.lowercased()) {
+                return []
+            }
+        }
+        guard !raw.isEmpty else { return [] }
+        return raw.components(separatedBy: .whitespaces).filter { $0.count >= 1 }
+    }
+
+    private func setHoveredRow(_ nextRow: Int) {
+        let prev = hoveredRow
+        hoveredRow = nextRow
+        if prev >= 0, prev < rows.count,
+           let rv = tableView.rowView(atRow: prev, makeIfNecessary: false) as? CommandRowView {
+            rv.isHovered = false
+        }
+        if nextRow >= 0, nextRow < rows.count,
+           let rv = tableView.rowView(atRow: nextRow, makeIfNecessary: false) as? CommandRowView {
+            rv.isHovered = true
+        }
+    }
+
+    private func clearHover() {
+        setHoveredRow(-1)
+        tableView?.resetHover()
+    }
+
     private func updateFooterForSelection() {
+        let scale = max(1.0, uiScale)
         let idx = tableView.selectedRow
         if idx >= 0, idx < rows.count {
-            footerHintLabel.stringValue = rows[idx].hint
+            footerHintsView.update(hint: rows[idx].hint, scale: scale)
+        } else {
+            footerHintsView.update(hint: "↩ Open · ⌥↩ Close Tab · ⌘↩ Copy URL · ⇥ Scope", scale: scale)
         }
     }
 
@@ -1585,6 +1858,7 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let rv = CommandRowView()
+        rv.isHovered = (row == hoveredRow)
         if row >= 0, row < rows.count, row == tableView.selectedRow {
             rv.isDestructivePreview = (activeModForRow(rows[row], isSelected: true)?.destructive == true)
         }
@@ -1603,7 +1877,15 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         let isSelected = (row == tableView.selectedRow)
         let mod = activeModForRow(item, isSelected: isSelected)
         let modImg = mod.flatMap { symbolImage(named: $0.iconSymbol) }
-        cell.configure(row: item, image: imageForRow(item), selected: isSelected, scale: uiScale, activeMod: mod, modImage: modImg)
+        cell.configure(
+            row: item,
+            image: imageForRow(item),
+            selected: isSelected,
+            scale: uiScale,
+            activeMod: mod,
+            modImage: modImg,
+            highlightTokens: currentHighlightTokens()
+        )
         return cell
     }
 
@@ -1626,22 +1908,32 @@ private final class CommandBarController: NSObject, NSApplicationDelegate, NSWin
         }
         if let cell = tableView.view(atColumn: 0, row: r, makeIfNecessary: false) as? CommandCellView {
             if reconfigure {
-                cell.configure(row: item, image: imageForRow(item), selected: isSelected, scale: uiScale, activeMod: mod, modImage: modImg)
+                cell.configure(
+                    row: item,
+                    image: imageForRow(item),
+                    selected: isSelected,
+                    scale: uiScale,
+                    activeMod: mod,
+                    modImage: modImg,
+                    highlightTokens: currentHighlightTokens()
+                )
             } else {
                 cell.applySelectionColors(selected: isSelected, activeMod: mod, modImage: modImg)
             }
         }
     }
 
-    private func refreshSelectedCellStyles() {
-        let selected = tableView.selectedRow
+    private func forEachVisibleRow(_ body: (Int) -> Void) {
         let visibleRange = tableView.rows(in: tableView.visibleRect)
         let start = max(0, visibleRange.location)
         let end = min(rows.count, visibleRange.location + visibleRange.length)
         guard start < end else { return }
-        for r in start..<end {
-            styleVisibleRow(at: r, selected: selected, reconfigure: false)
-        }
+        for r in start..<end { body(r) }
+    }
+
+    private func refreshSelectedCellStyles() {
+        let selected = tableView.selectedRow
+        forEachVisibleRow { styleVisibleRow(at: $0, selected: selected, reconfigure: false) }
     }
 }
 

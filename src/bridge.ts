@@ -275,8 +275,7 @@ export function formatBridgeResults(
         const uid = `tab-slot:${tabSlot++}`;
         const displayUrl = shortDisplayUrl(tab.url, 120);
         const title = sanitizeDisplayText(tab.title, 150) || displayUrl;
-        const winText = tab.isFrontWindow ? "" : ` · W${tab.windowIndex}`;
-        const badge = `${isBookmarked ? "● ★ Tab" : "● Tab"}${winText}`;
+        const badge = isBookmarked ? "● ★ Tab" : "● Tab";
         const icon = resolveIcon(tab.url, "tab");
         rows.push({
           uid,

@@ -133,9 +133,9 @@ describe("Native Command Bar bridge formatter", () => {
     assert.equal(actions.get("tab-slot:0")?.cmd?.type, "copy-text");
     assert.equal(actions.get("tab-slot:0")?.shift?.type, "open-url");
 
-    // Second tab: non-front window label + SF symbol fallback
+    // Second tab: clean Tab badge + SF symbol fallback
     assert.equal(rows[2].uid, "tab-slot:1");
-    assert.equal(rows[2].badge, "● Tab · W2");
+    assert.equal(rows[2].badge, "● Tab");
     assert.equal(rows[2].iconType, "symbol");
 
     // Bookmark
